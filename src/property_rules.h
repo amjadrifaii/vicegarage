@@ -34,6 +34,18 @@ template <class F> bool inParts(int points, int most, F f) {
 }
 template <class F> bool inParts(int points, F f) { return inParts(points, kRoom, f); }
 
+// To put a car away the game goes over all the garages and keeps the nearest free spot: one that beats the nearest so far.
+// With show() in here our spot is the one it keeps, whatever it has seen already and whatever comes after.
+constexpr float kNoSpotYet = 3.402823466e+38f;  // what the game starts with
+template <class F> void winNearest(float* nearest, F show) {
+    *nearest = kNoSpotYet;
+    show();
+    *nearest = -1;
+}
+// Only for our garages, and only when the game looks for the nearest spot: the others keep the game's own rule.
+constexpr bool oursFirst(uint32_t id, uint32_t first, uint32_t count, bool nearest) { return nearest && id - first < count; }
+bool holds(const uint32_t* list, uint32_t n, uint32_t first, uint32_t count);  // one of first, first + 1 ... in the list?
+
 uint64_t checksum(const uint8_t* p, size_t n);  // FNV-1a
 
 // Says yes once per loaded save, after the garage has been known and not owned for a while without a break:

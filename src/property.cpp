@@ -50,6 +50,7 @@ constexpr uint32_t kExitPlaces = 0x2ABFE80;
 constexpr Hook kFindPlace{0x2B219D0, 12, 0x28D56ED1F636C033ull}, kFreeSpots{0x2B21DA0, 12, 0x045AA609D2BDB0DEull},
     kPickSpot{0x2B22FA0, 12, 0x045AA609D2BDB0DEull}, kNoteTaken{0x2B231F0, 12, 0xDA89586B4CCC3501ull};
 constexpr uint32_t kIsNearest = 0x2B24190;  // its callback that keeps the nearest free spot
+constexpr Hook kNearest{0x2B23FC0, 15, 0x171C316FB64DDCAAull};  // where it looks for that spot in all garages
 // Where it says that a character came into a place's area, or left it.
 constexpr Hook kEnter{0x2B04760, 12, 0x045AA609D2BDB0DEull}, kLeave{0x2B05CB0, 12, 0x045AA609D2BDB0DEull};
 // Where it works out which places of one of its car parks get a car: when it loads the car park and again later.
@@ -328,15 +329,20 @@ template <class F> bool eachPart(uint32_t id, int most, F f) {
 struct Each { void* self; void* code; void* rest[2]; };
 struct Relay { Each* to; bool one, stopped; };
 uint32_t relay(Relay* r, void* spot) {
-    const uint32_t more = r->to->self ? reinterpret_cast<uint32_t (*)(void*, void*)>(r->to->code)(r->to->self, spot)
-                                      : reinterpret_cast<uint32_t (*)(void*)>(r->to->code)(spot);
+    uint32_t more = 0;
+    auto show = [&] {
+        more = r->to->self ? reinterpret_cast<uint32_t (*)(void*, void*)>(r->to->code)(r->to->self, spot)
+                           : reinterpret_cast<uint32_t (*)(void*)>(r->to->code)(spot);
+    };
+    if (r->one && r->to->self) rules::winNearest(at<float*>(static_cast<uint8_t*>(r->to->self) + 8), show);
+    else show();
     if (r->one || !(more & 0xFF)) r->stopped = true;
     return more;
 }
 void hkSpots(uint32_t id, uint32_t a, uint32_t b, void* each) {
     // To put a car away the game looks for the free spot nearest to it. It only gets to see our first one, so that the car
-    // park fills in order. When it counts the free spots it sees them all.
-    Relay r{static_cast<Each*>(each), static_cast<Each*>(each)->code == g_base + kIsNearest, false};
+    // park fills in order, and that one wins from the other garages. When it counts the free spots it sees them all.
+    Relay r{static_cast<Each*>(each), rules::oursFirst(id, kItem, kGarages, static_cast<Each*>(each)->code == g_base + kIsNearest), false};
     eachPart(id, r.one ? 1 : rules::kRoom, [&] {
         Each mine = *r.to;
         mine.self = &r;
@@ -344,6 +350,16 @@ void hkSpots(uint32_t id, uint32_t a, uint32_t b, void* each) {
         o_spots(id, a, b, &mine);
         return !r.stopped;
     });
+}
+// When a car is ordered, the garage it comes from is left out of the search, and only without a free spot elsewhere does the car
+// put away get the ordered one's spot. A car ordered from our garage always changes places like that.
+using Nearest = uint32_t (*)(const float* from, uint32_t* garage, void* spot, const uint32_t* leftOut, uint32_t n);
+Nearest o_nearest;
+uint32_t hkNearest(const float* from, uint32_t* garage, void* spot, const uint32_t* leftOut, uint32_t n) {
+    if (!rules::holds(leftOut, n, kPlace, kGarages))  // by their places
+        return o_nearest(from, garage, spot, leftOut, n);
+    *garage = 0;
+    return 0;
 }
 uint32_t hkPick(uint32_t id, uint32_t forCar, void* out) {
     uint32_t found = 0;
@@ -389,7 +405,7 @@ bool untouched(const Hook& h) {
 bool hook() {
     // After a hot reload the older copy's hooks are still there for a moment.
     auto clean = [] { return untouched(kBuildList) && untouched(kFreePlaces) && g_base[kExitPlaces] != 0xE9 && untouched(kFindPlace) &&
-                                untouched(kFreeSpots) && untouched(kPickSpot) && untouched(kNoteTaken) && untouched(kEnter) && untouched(kLeave) && untouched(kFill); };
+                                untouched(kFreeSpots) && untouched(kNearest) && untouched(kPickSpot) && untouched(kNoteTaken) && untouched(kEnter) && untouched(kLeave) && untouched(kFill); };
     for (int i = 0; i < 300 && !clean(); i++) Sleep(10);
     if (!clean()) return false;
     const MH_STATUS s = MH_Initialize();
@@ -401,6 +417,7 @@ bool hook() {
     struct { uint32_t at; void* to; void* was; } all[] = {{kFreePlaces.at, p(&hkFree), &o_free}, {kExitPlaces, p(&hkExit), &o_exit},
                                                           {kFindPlace.at, p(&hkFind), &o_find}, {kNoteTaken.at, p(&hkTaken), &o_taken},
                                                           {kFreeSpots.at, p(&hkSpots), &o_spots}, {kPickSpot.at, p(&hkPick), &o_pick},
+                                                          {kNearest.at, p(&hkNearest), &o_nearest},
                                                           {kEnter.at, p(&hkEnter), &o_enter}, {kLeave.at, p(&hkLeave), &o_leave},
                                                           {kFill.at, p(&hkFill), &o_fill},
                                                           {kBuildList.at, p(&hkBuild), &o_build}};
@@ -412,7 +429,7 @@ bool hook() {
     return true;
 }
 void unhook() {
-    for (uint32_t a : {kBuildList.at, kFreePlaces.at, kExitPlaces, kFreeSpots.at, kPickSpot.at, kNoteTaken.at, kFindPlace.at, kEnter.at, kLeave.at, kFill.at}) MH_RemoveHook(g_base + a);
+    for (uint32_t a : {kBuildList.at, kFreePlaces.at, kExitPlaces, kFreeSpots.at, kNearest.at, kPickSpot.at, kNoteTaken.at, kFindPlace.at, kEnter.at, kLeave.at, kFill.at}) MH_RemoveHook(g_base + a);
 }
 
 LONG turn() {

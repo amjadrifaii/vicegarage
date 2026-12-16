@@ -37,8 +37,9 @@ is all you need.
 - **The garage becomes part of your save** the next time the game saves. Loading that save later *without* the mod has not
   been tested, so keep a backup from before you installed it.
 - The game's own garages hold 20 cars at most. This one has 118 slots, which the mod adds to the game's data while it runs.
-- When you register a car, the one you had before goes to the first free bay, from the bottom floor up. When you order a
-  car, the one you had usually takes its bay. The game's delivery app doesn't say where each car is parked.
+- This garage fills before your others, even when another one is closer. When you register a car, or order one that's kept in
+  another garage, the car you had goes to the first free bay here, from the bottom floor up. When you order a car that's kept
+  here, the one you had takes its bay. The game's delivery app doesn't say where each car is parked.
 - The game's own random parked cars stay out of this car park. The streets around it keep theirs.
 - It only works with game build 1.0.2.1. On any other build it stays off.
 
