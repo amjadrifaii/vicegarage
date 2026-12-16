@@ -1,0 +1,3 @@
+[submodule "external/vicehook"]
+	path = external/vicehook
+	url = https://github.com/0x000NULL/vicehook.git
