@@ -11,6 +11,14 @@ garage system:
 
 There are no menus, hotkeys or settings. You use the game as you normally would.
 
+<p align="center"><img src="images/stored-vehicles.jpg" width="480" alt="The game's register screen: 3/121 stored vehicles"><br>The count when you register a car, with the 118 new spots in it.</p>
+
+## Where it is
+
+Pegassi Tower, at the pin. The way in is marked PARKING at the foot of the tower.
+
+<p align="center"><img src="images/map.jpg" width="480" alt="The game's map with a pin at Pegassi Tower"></p>
+
 ## Requires ViceHook
 
 **This mod does not run without [ViceHook](https://github.com/0x000NULL/vicehook).** ViceHook is a separate, free project that
