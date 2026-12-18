@@ -44,8 +44,9 @@ is all you need.
 
 > **Early work in progress. Back up your saves first.**
 
-- **The garage becomes part of your save** the next time the game saves. Loading that save later *without* the mod has not
-  been tested, so keep a backup from before you installed it.
+- **Removing the mod loses the cars parked in this garage.** The save still loads without it, but the garage and the cars in it
+  are missing. Put the mod back before anything is saved and they return. Once the game has saved or autosaved without it, they are
+  gone for good. Before you remove it, back up your saves and make sure no car you want to keep is parked here.
 - The game's own garages hold 20 cars at most. This one has 118 slots, which the mod adds to the game's data while it runs.
 - This garage fills before your others, even when another one is closer. When you register a car, or order one that's kept in
   another garage, the car you had goes to the first free bay here, from the bottom floor up. When you order a car that's kept

@@ -386,8 +386,17 @@ void tell(Moved f, uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
     for (uint32_t g = 0; g < static_cast<uint32_t>(kGarages); g++)
         if (kPlace + g != place) f(kPlace + g, kind, who, area);
 }
-void hkEnter(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) { tell(o_enter, place, kind, who, area); }
-void hkLeave(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) { tell(o_leave, place, kind, who, area); }
+constexpr uint32_t kNear = 0xE180731F, kInGarage = 0x216993EA;  // kinds of coming in: near the place (the stored cars are put out then), and into its garage
+constexpr uint32_t kGarageArea = 0x6622AA8C;  // the copied garage's inside, which our parking points still name
+std::atomic<uint32_t> g_visitor{0};  // the character near the tower, 0 for nobody. Not by kZone: some bays lie outside it
+void hkEnter(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
+    tell(o_enter, place, kind, who, area);
+    if (place == kTowerPlace) g_visitor = who;
+}
+void hkLeave(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
+    tell(o_leave, place, kind, who, area);
+    if (place == kTowerPlace && kind == kNear) g_visitor = 0;
+}
 
 // The game parks cars of its own in its car parks. Not in ours: those bays are for the player's cars.
 void (*o_fill)(uint8_t* carPark);
@@ -535,6 +544,29 @@ bool give(int g) {
     return ok;
 }
 
+// The game puts the stored cars out frozen, and lets them go when it hears that the player came into the garage itself. The tower
+// has no such area, so we say it when the player gets into a frozen car there. And that they left again as soon as the car is
+// free: until then the game makes the player drive slowly, as in its own garages.
+bool inFrozenCar() {
+    uint64_t half = 0, carHalf = 0;
+    const uint64_t player = call(0x6471F11FF69D8A77ull, {}, &half);                         // PLAYER_PED_ID
+    const uint64_t car = call(0xE5D157829F6B52FEull, {player, half, 0}, &carHalf);      // GET_VEHICLE_PED_IS_USING
+    return (car || carHalf) && (call(0xA848BFF0F7C2B682ull, {car, carHalf}) & 0xFF) != 0;  // _IS_ENTITY_FROZEN
+}
+void letCarsGo() {
+    static ULONGLONG next = 0;
+    const uint32_t who = g_visitor;
+    if (!who || GetTickCount64() < next) return;
+    next = GetTickCount64() + 100;
+    if (!ours(kPlaces) || !inFrozenCar()) return;
+    o_enter(kPlace, kInGarage, who, kGarageArea);
+    bool frozen = true;
+    for (const ULONGLONG end = GetTickCount64() + 2000; frozen && GetTickCount64() < end; frozen = inFrozenCar()) host::wait(0);
+    o_leave(kPlace, kInGarage, who, kGarageArea);
+    game::logf(frozen ? "the game did not let the stored car go" : "the stored cars can be driven");
+    if (frozen) next = GetTickCount64() + 5000;
+}
+
 // How many of ours are in the game's property list, and how many of those it counts as owned.
 struct Listed { int known = 0, counted = 0; };
 Listed listed() {
@@ -578,6 +610,7 @@ void script() {
             had = -1;
             gate.saveLoaded();
         }
+        letCarsGo();
         const ULONGLONG now = GetTickCount64();
         if (now < look) continue;
         look = now + 500;
