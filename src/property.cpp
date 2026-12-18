@@ -221,30 +221,48 @@ bool moreSlots(int i, uint8_t* rows, int n, uint32_t stride) {
     return i == kPrices ? priceSlots(row) : layoutSlots(at<uint8_t*>(row + 8)) && carSlots(rows, n, stride);
 }
 
+rules::Settled g_settled[kPlaces];  // only the thread that keeps our rows in asks these
+const char* g_why[4];               // why our rows are not in a table
+int g_count[4];                     // and how long it was then
+
 // True when our rows are in the table, now or already.
 bool add(int i) {
     const Table& t = kTables[i];
     uint8_t *h = holder(t), *rows = nullptr;
     uint16_t n[2] = {};
-    if (!h || !copy(&rows, h + t.rows, 8) || !copy(n, h + t.count, 4) || !rows || !n[0] || n[0] == 0xFFFF) return false;
+    const ULONGLONG now = GetTickCount64();
+    const auto no = [&](const char* why) {
+        g_why[i] = why, g_count[i] = n[0];
+        if (i < kPlaces) g_settled[i].refused(now);
+        return false;
+    };
+    if (!h || !copy(&rows, h + t.rows, 8) || !copy(n, h + t.count, 4) || !rows || !n[0]) return g_why[i] = "not loaded", g_count[i] = 0, false;
+    if (n[0] > 0xFFFF - kGarages) return no("full");
+    // The places are whole when the game comes to read them, the only time we are asked for those.
+    if (i < kPlaces && !g_settled[i].ask(now, reinterpret_cast<uint64_t>(rows), n[0], t.expect)) {
+        if (n[0] < t.expect) g_why[i] = "shorter than the game's own", g_count[i] = n[0];
+        else if (!g_why[i] || g_count[i] != n[0]) g_why[i] = "still changing", g_count[i] = n[0];
+        return false;
+    }
     const size_t bytes = size_t(n[0]) * t.stride;
     uint8_t* a = memory(bytes + kGarages * size_t(t.stride));
-    if (!a) return false;
-    if (!copy(a, rows, bytes)) return release(a), false;
+    if (!a) return no("no memory");
+    if (!copy(a, rows, bytes)) return release(a), no("not readable");
     int there = 0;
     rules::Place p;
     for (int g = 0; g < kGarages; g++) there += (p = rules::find(a, n[0], t.stride, t.like, t.ours + g)).present;
     if (there == kGarages) return release(a), g_rows[i] = rows, true;
-    if (there || !p.sorted || p.src < 0 || n[0] != t.expect) return release(a), false;  // still loading, or not the table we know
+    if (there || !p.sorted || p.src < 0 || n[0] < t.expect)  // still loading, or not the table we know
+        return release(a), no(there ? "only some of our rows are in" : !p.sorted ? "not in order" : p.src < 0 ? "without the garage ours is made from" : "shorter than the game's own");
 
-    if ((i == kItems || i == kPrices) && !moreSlots(i, a, n[0], t.stride)) return release(a), false;
+    if ((i == kItems || i == kPrices) && !moreSlots(i, a, n[0], t.stride)) return release(a), no("its garages or cars are not as expected");
     uint8_t like[0x90], row[0x90];
     memcpy(like, a + size_t(p.src) * t.stride, t.stride);
     int m = n[0];
     for (int g = 0; g < kGarages; g++) {
         memcpy(row, like, t.stride);
         rekey(row, t.stride, g);
-        if (t.inPlace && !parkAtTower(row, g)) return release(a), false;
+        if (t.inPlace && !parkAtTower(row, g)) return release(a), no("its garage is not as expected");
         rules::insert(a, m, t.stride, rules::find(a, m, t.stride, t.like, t.ours + g).at, row);
         m++;
     }
@@ -256,6 +274,7 @@ bool add(int i) {
     // The longer table first, then the count: a reader in between sees a good table, a few rows short.
     InterlockedExchange64(&at<LONG64>(h + t.rows), reinterpret_cast<LONG64>(a));
     InterlockedExchange(&at<LONG>(h + t.count), static_cast<LONG>(static_cast<uint32_t>(m) | static_cast<uint32_t>(m) << 16));
+    if (n[0] != t.expect) game::logf("the game's table of %s has %d rows instead of %d, so another mod changed it; the garage was added to it", t.name, n[0], t.expect);
     return true;
 }
 
@@ -452,11 +471,19 @@ DWORD WINAPI keepRows(void* module) {
     if (g_base && host::gameBuild() == kBuild) {
         g_hooked = hook();
         if (!g_hooked) game::logf("another copy or mod is using the same game code, so the garage is off");
+        ULONGLONG waiting = GetTickCount64(), told = 0;  // since when, and when the log last said why
         while (g_hooked && !ended() && jumpAt(kFreePlaces.at) && jumpAt(kExitPlaces)) {
             bool all = true;
             for (int i = 0; i < kPlaces; i++)
                 if (!ours(i) && !add(i)) all = false;
             g_ready = all;
+            const ULONGLONG now = GetTickCount64();
+            if (all) waiting = now, told = 0;
+            else if (now - waiting > 60000 && (!told || now - told > 300000)) {
+                told = now;
+                for (int i = 0; i < kPlaces; i++)
+                    if (!ours(i)) game::logf("the garage is off for now: the game's table of %s can't be used: %s (%d rows, the game's own has %d)", kTables[i].name, g_why[i] ? g_why[i] : "?", g_count[i], kTables[i].expect);
+            }
             Sleep(5);
         }
         g_ready = false;

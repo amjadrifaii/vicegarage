@@ -48,6 +48,18 @@ bool holds(const uint32_t* list, uint32_t n, uint32_t first, uint32_t count);  /
 
 uint64_t checksum(const uint8_t* p, size_t n);  // FNV-1a
 
+// May our rows go into a table of the game's now? At its known length at once. Longer means that another mod added rows: then
+// only once it has stopped changing, as it could still be loading. After a refusal such a table is left alone for a while.
+class Settled {
+public:
+    static constexpr uint64_t kCalm = 200, kPause = 1000;  // ms
+    bool ask(uint64_t nowMs, uint64_t rows, int count, int known);
+    void refused(uint64_t nowMs) { next_ = nowMs + kPause; }
+private:
+    uint64_t rows_ = 0, next_ = 0;
+    int count_ = -1;
+};
+
 // Says yes once per loaded save, after the garage has been known and not owned for a while without a break:
 // right after a load the game may not have read what the player owns yet.
 class GrantGate {

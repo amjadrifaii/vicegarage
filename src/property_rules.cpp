@@ -87,6 +87,12 @@ uint64_t checksum(const uint8_t* p, size_t n) {
     return h;
 }
 
+bool Settled::ask(uint64_t nowMs, uint64_t rows, int count, int known) {
+    if (count == known) return true;
+    if (rows != rows_ || count != count_) rows_ = rows, count_ = count, next_ = nowMs + kCalm;
+    return count > known && nowMs >= next_;
+}
+
 bool GrantGate::ask(uint64_t nowMs, bool playing, bool known, bool owned) {
     if (owned) done_ = true;
     if (done_) return false;

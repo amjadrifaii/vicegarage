@@ -52,6 +52,7 @@ is all you need.
   another garage, the car you had goes to the first free bay here, from the bottom floor up. When you order a car that's kept
   here, the one you had takes its bay. The game's delivery app doesn't say where each car is parked.
 - The game's own random parked cars stay out of this car park. The streets around it keep theirs.
+- It works together with mods that add items to the game, such as Wardrobe Studio (from 0.2.2 on).
 - It only works with game build 1.0.2.1. On any other build it stays off.
 
 ## Install

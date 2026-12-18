@@ -6,7 +6,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.2.1";
+constexpr char kVersion[] = "0.2.2";
 
 const char* start() {
     if (!property::supported()) return "this game build isn't supported (1.0.2.1 is needed)";
