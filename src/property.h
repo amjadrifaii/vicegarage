@@ -4,6 +4,8 @@
 #include <windows.h>
 
 namespace property {
-void start(HMODULE module);  // from DllMain, at game start: the records must be there before a save loads
-void script();               // gives the garage to the player once per save that doesn't have it
+bool supported();  // the game build is the one the mod was made for
+bool start();      // when the loader starts the mod: the records must be there before a save loads
+void stop();       // when VISE stops it
+void script();     // gives the garage to the player once per save that doesn't have it
 }  // namespace property

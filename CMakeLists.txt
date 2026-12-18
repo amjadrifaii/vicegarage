@@ -12,23 +12,15 @@ add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 # which a /MD build would pick up instead of the system ones.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-# ViceHook (git submodule in external/vicehook). Only the ViceHook target is built from it:
-# it gives us ViceHook.lib to link against. The DLL that actually runs is whatever
-# ViceHook.dll is installed in the mods folder (see README.md).
-set(VICEHOOK_DIR ${CMAKE_CURRENT_SOURCE_DIR}/external/vicehook)
-if(NOT EXISTS ${VICEHOOK_DIR}/CMakeLists.txt)
-  message(FATAL_ERROR "external/vicehook is missing: run  git submodule update --init")
-endif()
-add_subdirectory(${VICEHOOK_DIR} vicehook EXCLUDE_FROM_ALL)
-
+# A VISE plugin: VISE (https://github.com/letilav0/VISE) loads the .asi from its plugins folder and hands it a table of
+# calls, which external/vise/include/vise.h describes. Nothing of VISE is linked in.
 add_library(ViceGarage SHARED
-  src/main.cpp
+  src/main.cpp src/entry.cpp src/host.cpp
   src/property.cpp src/property_rules.cpp
   src/bays.cpp)
 target_include_directories(ViceGarage PRIVATE
   src
-  ${VICEHOOK_DIR}/sdk/inc)
-target_link_libraries(ViceGarage PRIVATE ViceHook minhook)
+  external/vise/include)
 set_target_properties(ViceGarage PROPERTIES SUFFIX ".asi")
 target_compile_options(ViceGarage PRIVATE /W4 /utf-8 /bigobj)
 

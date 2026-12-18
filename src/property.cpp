@@ -9,9 +9,9 @@
 #include <initializer_list>
 #include <vector>
 
-#include "MinHook.h"
 #include "bays.h"
 #include "game.h"
+#include "host.h"
 #include "property_rules.h"
 #include "tower_bays.h"
 
@@ -23,7 +23,6 @@
 namespace property {
 namespace {
 
-constexpr uint32_t kBuild = 1794606036;
 constexpr uint32_t kLikeItem = 0x72254FB4, kLikeAward = 0xB6A273E0, kLikePlace = 0x05ED16A9;  // a two-car garage
 constexpr uint32_t kItem = 0x7647A500, kAward = 0x7647A5A0, kPlace = 0x7647A5F0;  // ours, + garage number. In people's saves: never change
 constexpr uint32_t kSlotItem = 0x87D55CDE;  // the item with the slots, in ours and in the game's two-car garages
@@ -62,8 +61,9 @@ uint8_t* g_placesWere;   // the game's own places while ours are in
 uint16_t g_placesWereN[2];
 std::atomic<bool> g_ready{false}, g_hooked{false};
 std::atomic<int> g_loads{0};
-LONG g_turn;
-constexpr wchar_t kTurn[] = L"VICEGARAGE_PROPERTY";  // a newer copy (hot reload) counts this up, and the older one ends
+constexpr uint32_t kBuild = 1794606036;  // game 1.0.2.1
+std::atomic<bool> g_stop{false};  // the loader has stopped the mod
+HANDLE g_keeper = nullptr;        // the thread that keeps our rows in
 
 bool copy(void* d, const void* s, size_t n) {
     __try {
@@ -403,13 +403,11 @@ bool untouched(const Hook& h) {
     return copy(b, g_base + h.at, h.len) && rules::checksum(b, h.len) == h.sum;
 }
 bool hook() {
-    // After a hot reload the older copy's hooks are still there for a moment.
+    // After a reload the older copy's hooks may still be there for a moment. Longer than that: another mod has them.
     auto clean = [] { return untouched(kBuildList) && untouched(kFreePlaces) && g_base[kExitPlaces] != 0xE9 && untouched(kFindPlace) &&
                                 untouched(kFreeSpots) && untouched(kNearest) && untouched(kPickSpot) && untouched(kNoteTaken) && untouched(kEnter) && untouched(kLeave) && untouched(kFill); };
     for (int i = 0; i < 300 && !clean(); i++) Sleep(10);
     if (!clean()) return false;
-    const MH_STATUS s = MH_Initialize();
-    if (s != MH_OK && s != MH_ERROR_ALREADY_INITIALIZED) return false;
     std::vector<bays::Vec> spots;
     for (const Bay& b : kTowerBays) spots.push_back({b.x, b.y, b.z});
     g_tower = bays::areas(spots);
@@ -422,50 +420,44 @@ bool hook() {
                                                           {kFill.at, p(&hkFill), &o_fill},
                                                           {kBuildList.at, p(&hkBuild), &o_build}};
     for (auto& x : all)  // the one that puts our place in comes last: never without the others
-        if (MH_STATUS e = MH_CreateHook(g_base + x.at, x.to, static_cast<void**>(x.was)); e != MH_OK || (e = MH_EnableHook(g_base + x.at)) != MH_OK) {
-            game::logf("no hook at 0x%X: %s", x.at, MH_StatusToString(e));
+        if (const char* why = host::hook(x.at, x.to, static_cast<void**>(x.was))) {
+            game::logf("no hook at 0x%X: %s", x.at, why);
+            host::unhook();
             return false;
         }
     return true;
 }
-void unhook() {
-    for (uint32_t a : {kBuildList.at, kFreePlaces.at, kExitPlaces, kFreeSpots.at, kNearest.at, kPickSpot.at, kNoteTaken.at, kFindPlace.at, kEnter.at, kLeave.at, kFill.at}) MH_RemoveHook(g_base + a);
+
+bool ended() { return g_stop; }
+// VISE takes our hooks out just before it tells us to stop, and without telling us when it shuts a faulting mod out. Without
+// the two hooks that take our places out before the game frees its own, ours must not stay in.
+bool jumpAt(uint32_t at) {
+    uint8_t b = 0;
+    return copy(&b, g_base + at, 1) && b == 0xE9;
 }
 
-LONG turn() {
-    wchar_t b[16] = {};
-    GetEnvironmentVariableW(kTurn, b, 16);
-    return _wtol(b);
-}
-
-// Runs from game start: the rows must be there before a save that holds our garage is read. Puts them back if the
-// game reads its tables again. The thread holds the module until a newer copy takes over.
+// Runs from the mod's start: the rows must be there before a save that holds our garage is read. Puts them back if the
+// game reads its tables again. The thread holds the module until VISE stops the mod.
 DWORD WINAPI keepRows(void* module) {
-    while (turn() == g_turn && !(g_base = static_cast<uint8_t*>(getGameBase()))) Sleep(10);
-    if (g_base && getGameVersion() == kBuild) {
+    while (!ended() && !(g_base = host::gameBase())) Sleep(10);
+    if (g_base && host::gameBuild() == kBuild) {
         g_hooked = hook();
-        if (!g_hooked) logLine("ViceGarage: another copy or mod is using the same game code, so the garage is off");
-        while (g_hooked && turn() == g_turn) {
+        if (!g_hooked) game::logf("another copy or mod is using the same game code, so the garage is off");
+        while (g_hooked && !ended() && jumpAt(kFreePlaces.at) && jumpAt(kExitPlaces)) {
             bool all = true;
             for (int i = 0; i < kPlaces; i++)
                 if (!ours(i) && !add(i)) all = false;
             g_ready = all;
             Sleep(5);
         }
-        takePlacesOut();
-        unhook();
-        Sleep(200);  // a game thread may still be in our code
+        g_ready = false;
+        takePlacesOut();  // VISE takes our hooks out itself, and keeps the module loaded
     }
     FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
 }
 
 // ---- handing it out ----
-uint64_t call(uint64_t id, std::initializer_list<uint64_t> args) {
-    nativeInit(id);
-    for (uint64_t v : args) nativePush64(v);
-    uint64_t* r = nativeCall();
-    return r ? r[0] : 0;
-}
+uint64_t call(uint64_t id, std::initializer_list<uint64_t> args, uint64_t* second = nullptr) { return host::native(id, args, second); }
 uint64_t s32(int32_t v) { return static_cast<uint64_t>(static_cast<int64_t>(v)); }
 bool owned(int g) {
     for (int32_t who : {kOwnerA, kOwnerB})
@@ -502,16 +494,20 @@ DWORD WINAPI search(void* module) {  // about 3 seconds, so not on the game's th
     g_searched = true;
     FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
 }
-void thread(LPTHREAD_START_ROUTINE f) {  // it holds the module until it ends
+HANDLE thread(LPTHREAD_START_ROUTINE f) {  // it holds the module until it ends
     HMODULE h = nullptr;
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(f), &h)) return;
-    if (HANDLE t = CreateThread(nullptr, 0, f, h, 0, nullptr)) CloseHandle(t);
-    else FreeLibrary(h);
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(f), &h)) return nullptr;
+    const HANDLE t = CreateThread(nullptr, 0, f, h, 0, nullptr);
+    if (!t) FreeLibrary(h);
+    return t;
 }
 
 bool give(int g) {
-    if (!g_searched) thread(search);
-    while (!g_searched) WAIT(0);
+    if (!g_searched) {
+        if (const HANDLE t = thread(search)) CloseHandle(t);
+        else return false;
+    }
+    while (!g_searched) host::wait(0);
     if (g_types[0].n != 1 || g_types[1].n != 1) {
         game::logf("garage not given: type records found %d and %d times", g_types[0].n, g_types[1].n);
         return false;
@@ -532,7 +528,7 @@ bool give(int g) {
     int status = 0;
     for (const ULONGLONG end = GetTickCount64() + 5000; GetTickCount64() < end && !owned(g);) {
         if (const int s = static_cast<int>(call(0x370F26D5ED02CF31ull, {s32(kOwnerA), token}))) status = s;
-        WAIT(0);
+        host::wait(0);
     }
     const bool ok = owned(g);
     game::logf("garage %d of %d given: %s (status %d)", g + 1, kGarages, ok ? "yes" : "NO", status);
@@ -554,22 +550,29 @@ Listed listed() {
 
 }  // namespace
 
-void start(HMODULE) {
-    g_turn = turn() + 1;
-    wchar_t b[16];
-    _itow_s(g_turn, b, 10);
-    SetEnvironmentVariableW(kTurn, b);
-    thread(keepRows);
+bool supported() { return host::gameBuild() == kBuild; }
+
+bool start() {
+    g_keeper = thread(keepRows);
+    return g_keeper != nullptr;
+}
+
+void stop() {
+    g_stop = true;
+    if (!g_keeper) return;
+    WaitForSingleObject(g_keeper, 2000);  // it takes our places out: before a newer copy puts its own in
+    CloseHandle(g_keeper);
+    g_keeper = nullptr;
 }
 
 void script() {
-    while (!g_ready || !g_hooked) WAIT(0);
+    while (!g_ready || !g_hooked) host::wait(0);
     if (g_cars) game::logf("%d spots; %d kinds of cars fit in them", kTowerBayCount, g_cars);
     if (!ours(kPlaces)) add(kPlaces);  // a hot reload mid-game: the older copy took ours out
     rules::GrantGate gate;
     int loads = g_loads, had = -1;
     ULONGLONG look = 0;
-    for (;; WAIT(0)) {
+    for (;; host::wait(0)) {
         if (loads != g_loads) {
             loads = g_loads;
             had = -1;
@@ -578,7 +581,9 @@ void script() {
         const ULONGLONG now = GetTickCount64();
         if (now < look) continue;
         look = now + 500;
-        const bool playing = (ENTITY::DOES_ENTITY_EXIST(PLAYER::PLAYER_PED_ID()) & 0xFF) != 0;
+        uint64_t half = 0;  // a handle is two values
+        const uint64_t player = call(0x6471F11FF69D8A77ull, {}, &half);                        // PLAYER_PED_ID
+        const bool playing = (call(0xD1F0E9882BD42914ull, {player, half}) & 0xFF) != 0;  // DOES_ENTITY_EXIST
         const Listed l = playing ? listed() : Listed{};
         const int has = playing ? ownedCount() : 0;
         if (playing && has != had) {  // what the player owns was still loading: wait again
@@ -592,8 +597,8 @@ void script() {
         had = ownedCount();
         const Listed after = listed();
         game::logf("%d of %d garages owned; the game lists %d and counts %d", had, kGarages, after.known, after.counted);
-        if (had == kGarages) showNotification("ViceGarage: the car park in Pegassi Tower is yours. Register a car as usual to use it.");
-        else showNotification("ViceGarage: the garage could not be given completely. See ViceHook.log");
+        if (had == kGarages) host::notify("The car park in Pegassi Tower is yours. Register a car as usual to use it.");
+        else host::notify("The garage could not be given completely. See vise.log");
     }
 }
 
