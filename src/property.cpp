@@ -357,10 +357,43 @@ uint32_t relay(Relay* r, void* spot) {
     if (r->one || !(more & 0xFF)) r->stopped = true;
     return more;
 }
+
+// Which of our lots the car goes to that is being put away: the first in the order with room (lot_rules.h).
+std::atomic<bool> g_owned[kLots];  // the script keeps these up to date
+lots::Order g_order = lots::kHighestFirst;
+thread_local int t_from = -1;       // the lot the ordered car comes from, during the search for a spot
+thread_local int t_to = -1;         // and where that search sends the other one
+#ifdef VG_TEST_FULL  // for testing only: a bit per lot that counts as full
+constexpr int kTestFull = VG_TEST_FULL;
+#else
+constexpr int kTestFull = 0;
+#endif
+bool hasRoom(int lot, uint32_t a, uint32_t b, const Each& like) {
+    if (kTestFull >> lot & 1) return false;
+    bool found = false;
+    eachPart(kAll[lot].item, rules::kRoom, [&] {
+        Each mine = like;
+        mine.self = &found;
+        mine.code = reinterpret_cast<void*>(+[](bool* any, void*) -> uint32_t { *any = true; return 0; });
+        o_spots(kAll[lot].item, a, b, &mine);
+        return !found;
+    });
+    return found;
+}
+int whereTo(uint32_t a, uint32_t b, const Each& like) {
+    bool owned[kLots];
+    int room[kLots];
+    for (int i = 0; i < kLots; i++) owned[i] = g_owned[i], room[i] = owned[i] && i != t_from && hasRoom(i, a, b, like);
+    return t_from < 0 ? lots::chooseLot(g_order, owned, room) : lots::putAway(g_order, owned, room, t_from);
+}
+
 void hkSpots(uint32_t id, uint32_t a, uint32_t b, void* each) {
-    // To put a car away the game looks for the free spot nearest to it. It only gets to see our first one, so that the car
-    // park fills in order, and that one wins from the other garages. When it counts the free spots it sees them all.
-    Relay r{static_cast<Each*>(each), id == kAll[kTower].item && static_cast<Each*>(each)->code == g_base + kIsNearest, false};
+    // To put a car away the game looks for the free spot nearest to it. Of our lots only the one it should go to shows a spot,
+    // its first one, so that a lot fills in order, and that one wins from the other garages. When the game counts the free spots
+    // it sees them all.
+    const int lot = t_part ? -1 : lots::byItem(id);
+    Relay r{static_cast<Each*>(each), lot >= 0 && static_cast<Each*>(each)->code == g_base + kIsNearest, false};
+    if (r.one && (t_to = whereTo(a, b, *r.to)) != lot) return;
     eachPart(id, r.one ? 1 : rules::kRoom, [&] {
         Each mine = *r.to;
         mine.self = &r;
@@ -370,14 +403,26 @@ void hkSpots(uint32_t id, uint32_t a, uint32_t b, void* each) {
     });
 }
 // When a car is ordered, the garage it comes from is left out of the search, and only without a free spot elsewhere does the car
-// put away get the ordered one's spot. A car ordered from our garage always changes places like that.
+// put away get the ordered one's spot. From one of our lots it goes to a better lot with room, or else the two change places.
 using Nearest = uint32_t (*)(const float* from, uint32_t* garage, void* spot, const uint32_t* leftOut, uint32_t n);
 Nearest o_nearest;
 uint32_t hkNearest(const float* from, uint32_t* garage, void* spot, const uint32_t* leftOut, uint32_t n) {
-    if (!rules::holds(leftOut, n, kAll[kTower].place, 1))  // by their places
-        return o_nearest(from, garage, spot, leftOut, n);
-    *garage = 0;
-    return 0;
+    t_from = t_to = -1;
+    for (int i = 0; i < kLots; i++)
+        if (rules::holds(leftOut, n, kAll[i].place, 1)) t_from = i;  // by their places
+    const int ordered = t_from;
+    uint32_t found = o_nearest(from, garage, spot, leftOut, n);
+    const int to = t_to;
+    t_from = t_to = -1;
+    if (ordered >= 0 && (to < 0 || to == ordered)) *garage = 0, found = 0;
+    static std::atomic<int> said{-9};
+    const int now = ordered * 10 + to;
+    if (said.exchange(now) != now) {
+        if (ordered >= 0 && !(found & 0xFF)) game::logf("the car put away takes the ordered one's space in the lot by home %d", kAll[ordered].home);
+        else if (to >= 0) game::logf("cars put away now go to the lot by home %d", kAll[to].home);
+        else game::logf("cars put away now go to a garage of the game's own");
+    }
+    return found;
 }
 uint32_t hkPick(uint32_t id, uint32_t forCar, void* out) {
     uint32_t found = 0;
@@ -643,6 +688,7 @@ void script() {
         if (loads != g_loads) {
             loads = g_loads;
             had = -1, homeWas = 0;
+            for (auto& o : g_owned) o = false;
             gate.saveLoaded();
         }
         letCarsGo();
@@ -654,6 +700,7 @@ void script() {
         const bool playing = (call(0xD1F0E9882BD42914ull, {player, half}) & 0xFF) != 0 && ours(kPlaces);  // DOES_ENTITY_EXIST
         const Listed l = playing ? listed() : Listed{};
         const int home = gate.ask(now, playing, l.home);
+        for (int g = 0; g < kLots; g++) g_owned[g] = playing && ownsLot(g);
         if (!playing) continue;
         if (const int has = ownedCount(); has != had) {
             had = has;
