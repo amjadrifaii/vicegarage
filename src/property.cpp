@@ -60,6 +60,7 @@ constexpr Hook kNearest{0x2B23FC0, 15, 0x171C316FB64DDCAAull};  // where it look
 constexpr Hook kEnter{0x2B04760, 12, 0x045AA609D2BDB0DEull}, kLeave{0x2B05CB0, 12, 0x045AA609D2BDB0DEull};
 // Where it works out which places of one of its car parks get a car: when it loads the car park and again later.
 constexpr Hook kFill{0x4EA2E10, 12, 0x0ED301F8B353E546ull};
+constexpr Hook kTakeOff{0x25F330, 14, 0x91572CA328BBDECDull};  // called, not hooked
 
 uint8_t* g_base;
 uint8_t* g_rows[4];      // our longer tables
@@ -514,6 +515,18 @@ OurRows& rowsOf(uint8_t* park) {
     if (!r.rows.empty()) game::logf("%d rows of the car park at %.0f, %.0f are for stored cars, once owned", static_cast<int>(r.rows.size()), x, y);
     return r;
 }
+// The game settles on a space for an empty car long before the car is there, and keeps to it while the player is away. So the spaces it
+// had settled on when the lot was bought would get their cars at every return. This is the game's own way to give one up, at random
+// among the row's; false: none, or that one has its car out. Those go when the player is away, and are given up on the return.
+constexpr uint8_t kSettledOn = 2;  // a space's mark, at +0x18
+bool (*g_takeOff)(uint8_t* row);
+void giveUpEmptyCars(uint8_t* row) {
+    uint8_t *spaces = nullptr, mark = 0;
+    uint16_t n = 0;
+    if (!g_takeOff || !copy(&spaces, row + 8, 8) || !copy(&n, row + 0x10, 2)) return;
+    for (int i = 0; i < n; i++)
+        if (copy(&mark, spaces + size_t(i) * 0x1C + 0x18, 1) && mark == kSettledOn) g_takeOff(row);
+}
 void keepFree(uint8_t* park) {
     AcquireSRWLockExclusive(&g_rowLock);
     OurRows* known = &rowsOf(park);
@@ -526,6 +539,7 @@ void keepFree(uint8_t* park) {
         const float none = 0;
         const bool keep = g_keep[r.lot];
         if ((!keep && !r.marked) || (keep && !copy(r.at + 0x38, &none, 4)) || !copy(&flags, r.at + 0x18, 2)) continue;
+        if (keep) giveUpEmptyCars(r.at);
         const uint16_t now = static_cast<uint16_t>(keep ? flags | kNotInUse : flags & ~kNotInUse);
         if (now != flags && copy(r.at + 0x18, &now, 2)) r.marked = keep;
     }
@@ -570,6 +584,7 @@ bool hook() {
                                 untouched(kFreeSpots) && untouched(kNearest) && untouched(kPickSpot) && untouched(kNoteTaken) && untouched(kEnter) && untouched(kLeave) && untouched(kFill); };
     for (int i = 0; i < 300 && !clean(); i++) Sleep(10);
     if (!clean()) return false;
+    if (untouched(kTakeOff)) g_takeOff = reinterpret_cast<bool (*)(uint8_t*)>(g_base + kTakeOff.at);
     std::vector<bays::Vec> spots;
     for (const Bay& b : kTowerBays) spots.push_back({b.x, b.y, b.z});
     g_tower = bays::areas(spots);
