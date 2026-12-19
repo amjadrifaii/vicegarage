@@ -1,0 +1,22 @@
+// The rules of the parking lots: which are on sale, and which one a car goes to. No game calls here.
+#pragma once
+
+namespace lots {
+
+constexpr int kLots = 4;  // 0, 1, 2: the lots by the second, third and fourth home; 3: Pegassi Tower, by the fifth
+
+// The furthest home the player owns, 2 to 5 (ownsHome is indexed by that number). 0: none of them.
+int homeReached(const bool (&ownsHome)[6]);
+// A lot is for sale from its own home on, also after the story has taken that home away again.
+bool onSale(int lot, int home);
+
+// Which lot gets cars first.
+struct Order { int lot[kLots]; };
+constexpr Order kHighestFirst{{3, 2, 1, 0}};
+
+// The first owned lot in the order with room. -1: none, so the car goes to a garage of the game's own.
+int chooseLot(const Order&, const bool (&owned)[kLots], const int (&freeSpaces)[kLots]);
+// Where the car in use goes when another is ordered from a lot. That same lot: the two change places.
+int putAway(const Order&, const bool (&owned)[kLots], const int (&freeSpaces)[kLots], int orderedFrom);
+
+}  // namespace lots
