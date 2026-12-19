@@ -14,6 +14,7 @@
 #include "game.h"
 #include "host.h"
 #include "listing.h"
+#include "icons.h"
 #include "lots.h"
 #include "names.h"
 #include "property_rules.h"
@@ -879,6 +880,7 @@ void script() {
             homeWas = home;
             game::logf("home %d reached", home);
         }
+        for (int g = 0; g < kLots; g++) icons::keep(g, home ? lots::iconFor(g_owned[g], lots::onSale(g, home)) : lots::iconFor(g_owned[g], false));
         for (int g = 0; g < kLots; g++)
             if (lots::onSale(g, home) && listing::unlocked(g) == 0) {
                 listing::unlock(g);

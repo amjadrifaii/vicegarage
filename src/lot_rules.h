@@ -20,6 +20,9 @@ private:
 };
 // A lot is for sale from its own home on, also after the story has taken that home away again.
 bool onSale(int lot, int home);
+// A lot's icon on the map, as the game has them for its own garages.
+enum class Icon { none, forSale, owned };
+constexpr Icon iconFor(bool owned, bool onSale) { return owned ? Icon::owned : onSale ? Icon::forSale : Icon::none; }
 
 // Which lot gets cars first.
 struct Order { int lot[kLots]; };

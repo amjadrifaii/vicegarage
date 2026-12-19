@@ -25,17 +25,18 @@ struct Lot {
     uint32_t area;     // the map area its place names. The tower's is the game's own; the others are ours and on no map
     const char* name;
     uint32_t region;   // the game's text for the part of the map it is in, as the realty app shows it
+    struct { float x, y, z; } at;  // its icon on the map: in the lane by the spaces
 };
 template <int N> constexpr int countOf(const Bay (&)[N]) { return N; }
 inline constexpr Lot kAll[kLots] = {
     {0x7647A512, 0x7647A5B2, 0x7647A5E2, 2, 7500, kHome2Bays, countOf(kHome2Bays), 0x7647A5D2,
-     "Taco Bomb Lot", textKey("region_port_gellhorn_name")},
+     "Taco Bomb Lot", textKey("region_port_gellhorn_name"), {-5240.0f, 3508.3f, 64.6f}},
     {0x7647A513, 0x7647A5B3, 0x7647A5E3, 3, 85000, kHome3Bays, countOf(kHome3Bays), 0x7647A5D3,
-     "Crescent Apartment Lot", textKey("region_bayside_name")},
+     "Crescent Apartment Lot", textKey("region_bayside_name"), {-397.0f, 1266.0f, 10.8f}},
     {0x7647A514, 0x7647A5B4, 0x7647A5E4, 4, 350000, kHome4Bays, countOf(kHome4Bays), 0x7647A5D4,
-     "The Y Parking Lot", textKey("region_ocean_beach_name")},
+     "The Y Parking Lot", textKey("region_ocean_beach_name"), {1941.0f, 1517.0f, 5.0f}},
     {0x7647A500, 0x7647A5A0, 0x7647A5F0, 5, 1000000, kTowerBays, countOf(kTowerBays), 0x44379F32,
-     "Pegassi Tower", textKey("region_tequesta_retreat_name")},
+     "Pegassi Tower", textKey("region_tequesta_retreat_name"), {-40.0f, -950.0f, 12.5f}},
 };
 constexpr int kTower = 3;
 
