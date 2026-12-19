@@ -1,0 +1,40 @@
+// The parking lots: their ids, prices and spaces. The ids are in people's saves: never change them.
+// Not to be used again: 0x7647A501 to 505, 0x7647A5A1 to 5A5 and 0x7647A5F1 to 5F5, from early test versions.
+#pragma once
+#include <cstdint>
+
+#include "lot_bays.h"
+#include "lot_rules.h"
+
+namespace lots {
+
+struct Lot {
+    uint32_t item, award, place;
+    int home;          // goes on sale with this home
+    uint32_t dollars;
+    const Bay* bays;
+    int count;
+    uint32_t area;     // the map area its place names. The tower's is the game's own; the others are ours and on no map
+};
+template <int N> constexpr int countOf(const Bay (&)[N]) { return N; }
+inline constexpr Lot kAll[kLots] = {
+    {0x7647A512, 0x7647A5B2, 0x7647A5E2, 2, 7500, kHome2Bays, countOf(kHome2Bays), 0x7647A5D2},
+    {0x7647A513, 0x7647A5B3, 0x7647A5E3, 3, 85000, kHome3Bays, countOf(kHome3Bays), 0x7647A5D3},
+    {0x7647A514, 0x7647A5B4, 0x7647A5E4, 4, 350000, kHome4Bays, countOf(kHome4Bays), 0x7647A5D4},
+    {0x7647A500, 0x7647A5A0, 0x7647A5F0, 5, 1000000, kTowerBays, countOf(kTowerBays), 0x44379F32},
+};
+constexpr int kTower = 3;
+
+// Which lot an item or a place is. -1: none of ours.
+constexpr int byItem(uint32_t item) {
+    for (int i = 0; i < kLots; i++)
+        if (kAll[i].item == item) return i;
+    return -1;
+}
+constexpr int byPlace(uint32_t place) {
+    for (int i = 0; i < kLots; i++)
+        if (kAll[i].place == place) return i;
+    return -1;
+}
+
+}  // namespace lots

@@ -12,32 +12,37 @@
 #include "bays.h"
 #include "game.h"
 #include "host.h"
+#include "listing.h"
+#include "lots.h"
 #include "property_rules.h"
-#include "tower_bays.h"
+#include "rows.h"
 
 // How it works: the game knows its properties from three sorted tables (items, price bundles, awards) and a table of
-// places that is read again with every save. We add rows of our own to each, made from a garage the game has.
-// An award hands each garage out. The places table is freed by the game, so ours is in it only while the game reads it.
+// places that is read again with every save. We add a row for each of our lots to each, made from a garage the game has.
+// What the realty app needs to sell them is in listing.cpp. An award hands a lot out for free. The places table is freed by the game, so ours is in it only while the game reads it.
 // A car is stored in a slot of the garage's item. The two-car garage we copy has two, and cars fit in the game's 20 at most:
-// the item gets a slot per bay, and the cars fit in those too.
+// the item gets a slot per bay of our largest lot, and the cars fit in those too.
 namespace property {
 namespace {
 
+using namespace rows;
+using lots::kAll;
+using lots::kLots;
+using lots::kTower;
+
 constexpr uint32_t kLikeItem = 0x72254FB4, kLikeAward = 0xB6A273E0, kLikePlace = 0x05ED16A9;  // a two-car garage
-constexpr uint32_t kItem = 0x7647A500, kAward = 0x7647A5A0, kPlace = 0x7647A5F0;  // ours, + garage number. In people's saves: never change
 constexpr uint32_t kSlotItem = 0x87D55CDE;  // the item with the slots, in ours and in the game's two-car garages
-constexpr uint32_t kLikeZone = 0x06242333, kZone = 0x44379F32;  // map areas: the copied garage's, and the tower's of the same kind (not every area will do)
-constexpr uint32_t kZoneArea = 0x7664F198, kTowerPlace = 0xE8E19F36;  // that area's own id, and the game's place that has the zone already
-constexpr int kGarages = rules::garagesFor(kTowerBayCount);
-static_assert(kGarages <= 16);
+constexpr uint32_t kLikeZone = 0x06242333;  // the copied garage's map area
+constexpr uint32_t kZoneArea = 0x7664F198, kTowerPlace = 0xE8E19F36;  // the own id of the tower's area, and the game's place that has that area already
+static_assert(kAll[kTower].count == rules::kSpots);
 constexpr int32_t kOwnerA = -1073741822, kOwnerB = -1073741821;  // what the two characters own
 
 // inPlace: the global itself is {rows, count}. Otherwise it points at an object that holds them.
-struct Table { const char* name; uint32_t global, rows, count, stride, like, ours; int expect; bool inPlace; };
-constexpr Table kTables[] = {{"items", 0xABB75A0, 0x58, 0x60, 0x68, kLikeItem, kItem, 27114, false},
-                             {"price bundles", 0xABB9AA8, 0x18, 0x20, 0x40, kLikeItem, kItem, 26696, false},
-                             {"awards", 0xABB81F8, 0x18, 0x20, 0x70, kLikeAward, kAward, 2388, false},
-                             {"places", 0x7BD5BE8, 0, 8, 0x90, kLikePlace, kPlace, 27, true}};
+struct Table { const char* name; uint32_t global, rows, count, stride, like; uint32_t lots::Lot::*ours; int expect; bool inPlace; };
+constexpr Table kTables[] = {{"items", 0xABB75A0, 0x58, 0x60, 0x68, kLikeItem, &lots::Lot::item, 27114, false},
+                             {"price bundles", 0xABB9AA8, 0x18, 0x20, 0x40, kLikeItem, &lots::Lot::item, 26696, false},
+                             {"awards", 0xABB81F8, 0x18, 0x20, 0x70, kLikeAward, &lots::Lot::award, 2388, false},
+                             {"places", 0x7BD5BE8, 0, 8, 0x90, kLikePlace, &lots::Lot::place, 27, true}};
 constexpr int kItems = 0, kPrices = 1, kPlaces = 3;
 constexpr uint32_t kList = 0x7BD5A40, kListStride = 0x40;  // the property list the game builds: {rows, u16 count}
 
@@ -65,18 +70,6 @@ constexpr uint32_t kBuild = 1794606036;  // game 1.0.2.1
 std::atomic<bool> g_stop{false};  // the loader has stopped the mod
 HANDLE g_keeper = nullptr;        // the thread that keeps our rows in
 
-bool copy(void* d, const void* s, size_t n) {
-    __try {
-        memcpy(d, s, n);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-uint8_t* memory(size_t n) { return static_cast<uint8_t*>(VirtualAlloc(nullptr, n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)); }
-void release(void* p) { VirtualFree(p, 0, MEM_RELEASE); }
-template <class T> T& at(uint8_t* p) { return *reinterpret_cast<T*>(p); }
-
 uint8_t* holder(const Table& t) {
     uint8_t* h = g_base + t.global;
     return t.inPlace || copy(&h, h, 8) ? h : nullptr;
@@ -87,23 +80,24 @@ bool ours(int i) {
 }
 
 // Our keys instead of the copied garage's, also in the one-entry lists the row points to (copied, so the original stays).
-void rekey(uint8_t* row, uint32_t stride, uint32_t g) {
-    const rules::Swap keys[] = {{kLikeItem, kItem + g}, {kLikeAward, kAward + g}, {kLikePlace, kPlace + g}};
-    rules::swapKeys(row, stride, keys, 3);
+void rekey(uint8_t* row, uint32_t stride, const lots::Lot& lot) {
+    const rules::Swap keys[] = {{kLikeItem, lot.item}, {kLikeAward, lot.award}, {kLikePlace, lot.place}, {listing::kLikeItem, lot.item}, {listing::kLikePlace, lot.place}};
+    constexpr int kKeys = sizeof(keys) / sizeof(keys[0]);
+    rules::swapKeys(row, stride, keys, kKeys);
     for (uint32_t o = 8; o + 16 <= stride; o += 8) {
         const uint64_t p = at<uint64_t>(row + o);
         if (p < 0x10000 || (p & 7) || at<uint32_t>(row + o + 8) != 0x00010001) continue;
         uint8_t* c = memory(0x1000);
         if (!c) continue;
-        if (copy(c, reinterpret_cast<void*>(p), 0x80) && rules::swapKeys(c, 0x10, keys, 3)) at<uint64_t>(row + o) = reinterpret_cast<uint64_t>(c);
+        if (copy(c, reinterpret_cast<void*>(p), 0x80) && rules::swapKeys(c, 0x10, keys, kKeys)) at<uint64_t>(row + o) = reinterpret_cast<uint64_t>(c);
         else release(c);
     }
 }
 
-// Our own parking points: the tower's bays in place of the copied garage's spots, and its other points (the sign, the
+// Our own parking points: the lot's spaces in place of the copied garage's spots, and its other points (the sign, the
 // entrance) moved along. A point is 0x40 bytes: name, area, +0x10 x y z x, +0x20 heading in radians, +0x24 kind.
-// The game puts the stored cars there while the player is in the place's zone, so that becomes the tower's too.
-bool parkAtTower(uint8_t* row, int g) {
+// The game puts the stored cars there while the player is in the place's zone, so that becomes the lot's too.
+bool parkAt(uint8_t* row, const lots::Lot& lot) {
     const uint16_t c = at<uint16_t>(row + 0x60);
     uint8_t old[16 * 0x40];
     if (!c || c > 16 || !copy(old, reinterpret_cast<void*>(at<uint64_t>(row + 0x58)), size_t(c) * 0x40)) return false;
@@ -111,14 +105,14 @@ bool parkAtTower(uint8_t* row, int g) {
     for (int i = 0; i < c; i++)
         if (at<uint32_t>(old + i * 0x40) == rules::spotName(0)) spot = old + i * 0x40;
     uint8_t zone[0x10];
-    const rules::Swap toTower{kLikeZone, kZone};
-    if (!spot || at<uint16_t>(row + 0x50) != 1 || !copy(zone, at<void*>(row + 0x48), sizeof(zone)) || rules::swapKeys(zone, sizeof(zone), &toTower, 1) != 1) return false;
-    uint8_t* points = memory(size_t(rules::kSpots + c) * 0x40 + sizeof(zone));
+    const rules::Swap toLot{kLikeZone, lot.area};
+    if (!spot || at<uint16_t>(row + 0x50) != 1 || !copy(zone, at<void*>(row + 0x48), sizeof(zone)) || rules::swapKeys(zone, sizeof(zone), &toLot, 1) != 1) return false;
+    uint8_t* points = memory(size_t(lot.count + c) * 0x40 + sizeof(zone));
     if (!points) return false;
-    uint8_t* zoneAt = points + size_t(rules::kSpots + c) * 0x40;
+    uint8_t* zoneAt = points + size_t(lot.count + c) * 0x40;
     memcpy(zoneAt, zone, sizeof(zone));
     at<void*>(row + 0x48) = zoneAt;
-    const Bay* bays = kTowerBays + g * rules::kSpots;
+    const Bay* bays = lot.bays;
     auto put = [](uint8_t* p, float x, float y, float z) {
         at<float>(p + 0x10) = at<float>(p + 0x1C) = x;
         at<float>(p + 0x14) = y;
@@ -127,7 +121,7 @@ bool parkAtTower(uint8_t* row, int g) {
     float was[3];
     memcpy(was, spot + 0x10, sizeof(was));
     int n = 0;
-    for (int i = 0; i < rules::spotsIn(g, kTowerBayCount); i++) {
+    for (int i = 0; i < lot.count; i++) {
         uint8_t* p = points + 0x40 * n++;
         memcpy(p, spot, 0x40);
         at<uint32_t>(p) = rules::spotName(i);
@@ -155,10 +149,7 @@ struct Slot { uint32_t name, one, any; };
 struct PriceSlot { uint32_t hash, name, zero, one, rest[4]; };
 struct List { void* at; uint16_t count, room; };
 
-void setList(uint8_t* where, void* list, int n) {  // a reader in between sees the longer list, a few entries short
-    InterlockedExchange64(&at<LONG64>(where), reinterpret_cast<LONG64>(list));
-    InterlockedExchange(&at<LONG>(where + 8), static_cast<LONG>(static_cast<uint32_t>(n) | static_cast<uint32_t>(n) << 16));
-}
+void setList(uint8_t* where, void* list, int n) { publish(where, where + 8, list, n); }
 
 bool layoutSlots(uint8_t* layout) {
     List l;
@@ -237,7 +228,7 @@ bool add(int i) {
         return false;
     };
     if (!h || !copy(&rows, h + t.rows, 8) || !copy(n, h + t.count, 4) || !rows || !n[0]) return g_why[i] = "not loaded", g_count[i] = 0, false;
-    if (n[0] > 0xFFFF - kGarages) return no("full");
+    if (n[0] > 0xFFFF - kLots) return no("full");
     // The places are whole when the game comes to read them, the only time we are asked for those.
     if (i < kPlaces && !g_settled[i].ask(now, reinterpret_cast<uint64_t>(rows), n[0], t.expect)) {
         if (n[0] < t.expect) g_why[i] = "shorter than the game's own", g_count[i] = n[0];
@@ -245,25 +236,35 @@ bool add(int i) {
         return false;
     }
     const size_t bytes = size_t(n[0]) * t.stride;
-    uint8_t* a = memory(bytes + kGarages * size_t(t.stride));
+    uint8_t* a = memory(bytes + kLots * size_t(t.stride));
     if (!a) return no("no memory");
     if (!copy(a, rows, bytes)) return release(a), no("not readable");
+    // Some of ours can be in already: an older copy of the mod put them there, before a hot reload.
     int there = 0;
     rules::Place p;
-    for (int g = 0; g < kGarages; g++) there += (p = rules::find(a, n[0], t.stride, t.like, t.ours + g)).present;
-    if (there == kGarages) return release(a), g_rows[i] = rows, true;
-    if (there || !p.sorted || p.src < 0 || n[0] < t.expect)  // still loading, or not the table we know
-        return release(a), no(there ? "only some of our rows are in" : !p.sorted ? "not in order" : p.src < 0 ? "without the garage ours is made from" : "shorter than the game's own");
+    for (const lots::Lot& lot : kAll) there += (p = rules::find(a, n[0], t.stride, t.like, lot.*t.ours)).present;
+    const bool tower = rules::find(a, n[0], t.stride, t.like, kAll[kTower].*t.ours).present;
+    if (there == kLots) return release(a), g_rows[i] = rows, true;
+    if (!p.sorted || p.src < 0 || n[0] < t.expect)  // still loading, or not the table we know
+        return release(a), no(!p.sorted ? "not in order" : p.src < 0 ? "without the garage ours is made from" : "shorter than the game's own");
 
-    if ((i == kItems || i == kPrices) && !moreSlots(i, a, n[0], t.stride)) return release(a), no("its garages or cars are not as expected");
-    uint8_t like[0x90], row[0x90];
+    if ((i == kItems || i == kPrices) && !tower && !moreSlots(i, a, n[0], t.stride)) return release(a), no("its garages or cars are not as expected");
+    uint8_t like[0x90], shown[0x90], row[0x90];
     memcpy(like, a + size_t(p.src) * t.stride, t.stride);
+    if (t.inPlace) {  // what the realty app shows of a place, from a garage it sells
+        const int from = rules::find(a, n[0], t.stride, listing::kLikePlace, listing::kLikePlace).src;
+        if (from < 0) return release(a), no("without the garage on sale ours is made from");
+        memcpy(shown, a + size_t(from) * t.stride, t.stride);
+        memcpy(like + 0x10, shown + 0x10, 0x38);
+    }
     int m = n[0];
-    for (int g = 0; g < kGarages; g++) {
+    for (const lots::Lot& lot : kAll) {
+        const rules::Place q = rules::find(a, m, t.stride, t.like, lot.*t.ours);
+        if (q.present) continue;
         memcpy(row, like, t.stride);
-        rekey(row, t.stride, g);
-        if (t.inPlace && !parkAtTower(row, g)) return release(a), no("its garage is not as expected");
-        rules::insert(a, m, t.stride, rules::find(a, m, t.stride, t.like, t.ours + g).at, row);
+        rekey(row, t.stride, lot);
+        if (t.inPlace && !parkAt(row, lot)) return release(a), no("its garage is not as expected");
+        rules::insert(a, m, t.stride, q.at, row);
         m++;
     }
     if (t.inPlace) {
@@ -271,10 +272,8 @@ bool add(int i) {
         memcpy(g_placesWereN, n, 4);
     }
     g_rows[i] = a;
-    // The longer table first, then the count: a reader in between sees a good table, a few rows short.
-    InterlockedExchange64(&at<LONG64>(h + t.rows), reinterpret_cast<LONG64>(a));
-    InterlockedExchange(&at<LONG>(h + t.count), static_cast<LONG>(static_cast<uint32_t>(m) | static_cast<uint32_t>(m) << 16));
-    if (n[0] != t.expect) game::logf("the game's table of %s has %d rows instead of %d, so another mod changed it; the garage was added to it", t.name, n[0], t.expect);
+    publish(h + t.rows, h + t.count, a, m);
+    if (n[0] != t.expect) game::logf("the game's table of %s has %d rows instead of %d, so another mod changed it; our lots were added to it", t.name, n[0], t.expect);
     return true;
 }
 
@@ -327,7 +326,7 @@ uint8_t* hkFind(uint32_t id) { return t_part && t_part->id == id ? t_part->place
 
 // f() once per part; false when f stopped it. Other garages, and calls from within a part, go through as they are.
 template <class F> bool eachPart(uint32_t id, int most, F f) {
-    uint8_t* place = !t_part && id - kItem < static_cast<uint32_t>(kGarages) ? o_find(id) : nullptr;
+    uint8_t* place = !t_part && lots::byItem(id) >= 0 ? o_find(id) : nullptr;
     if (!place || at<uint16_t>(place + kPointCount) <= most) return f();
     Part part;
     memcpy(part.place, place, sizeof(part.place));
@@ -361,7 +360,7 @@ uint32_t relay(Relay* r, void* spot) {
 void hkSpots(uint32_t id, uint32_t a, uint32_t b, void* each) {
     // To put a car away the game looks for the free spot nearest to it. It only gets to see our first one, so that the car
     // park fills in order, and that one wins from the other garages. When it counts the free spots it sees them all.
-    Relay r{static_cast<Each*>(each), rules::oursFirst(id, kItem, kGarages, static_cast<Each*>(each)->code == g_base + kIsNearest), false};
+    Relay r{static_cast<Each*>(each), id == kAll[kTower].item && static_cast<Each*>(each)->code == g_base + kIsNearest, false};
     eachPart(id, r.one ? 1 : rules::kRoom, [&] {
         Each mine = *r.to;
         mine.self = &r;
@@ -375,7 +374,7 @@ void hkSpots(uint32_t id, uint32_t a, uint32_t b, void* each) {
 using Nearest = uint32_t (*)(const float* from, uint32_t* garage, void* spot, const uint32_t* leftOut, uint32_t n);
 Nearest o_nearest;
 uint32_t hkNearest(const float* from, uint32_t* garage, void* spot, const uint32_t* leftOut, uint32_t n) {
-    if (!rules::holds(leftOut, n, kPlace, kGarages))  // by their places
+    if (!rules::holds(leftOut, n, kAll[kTower].place, 1))  // by their places
         return o_nearest(from, garage, spot, leftOut, n);
     *garage = 0;
     return 0;
@@ -402,12 +401,11 @@ Moved o_enter, o_leave;
 void tell(Moved f, uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
     f(place, kind, who, area);
     if ((place != kTowerPlace && area != kZoneArea) || !ours(kPlaces)) return;
-    for (uint32_t g = 0; g < static_cast<uint32_t>(kGarages); g++)
-        if (kPlace + g != place) f(kPlace + g, kind, who, area);
+    if (place != kAll[kTower].place) f(kAll[kTower].place, kind, who, area);
 }
 constexpr uint32_t kNear = 0xE180731F, kInGarage = 0x216993EA;  // kinds of coming in: near the place (the stored cars are put out then), and into its garage
 constexpr uint32_t kGarageArea = 0x6622AA8C;  // the copied garage's inside, which our parking points still name
-std::atomic<uint32_t> g_visitor{0};  // the character near the tower, 0 for nobody. Not by kZone: some bays lie outside it
+std::atomic<uint32_t> g_visitor{0};  // the character near the tower, 0 for nobody. Not by its area: some bays lie outside it
 void hkEnter(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
     tell(o_enter, place, kind, who, area);
     if (place == kTowerPlace) g_visitor = who;
@@ -476,6 +474,7 @@ DWORD WINAPI keepRows(void* module) {
             bool all = true;
             for (int i = 0; i < kPlaces; i++)
                 if (!ours(i) && !add(i)) all = false;
+            if (all) listing::add(g_base);
             g_ready = all;
             const ULONGLONG now = GetTickCount64();
             if (all) waiting = now, told = 0;
@@ -497,12 +496,12 @@ uint64_t call(uint64_t id, std::initializer_list<uint64_t> args, uint64_t* secon
 uint64_t s32(int32_t v) { return static_cast<uint64_t>(static_cast<int64_t>(v)); }
 bool owned(int g) {
     for (int32_t who : {kOwnerA, kOwnerB})
-        if (static_cast<int>(call(0x0368842118780FA2ull, {s32(who), kItem + static_cast<uint32_t>(g), 1})) > 0) return true;
+        if (static_cast<int>(call(0x0368842118780FA2ull, {s32(who), kAll[g].item, 1})) > 0) return true;
     return false;
 }
 int ownedCount() {
     int n = 0;
-    for (int g = 0; g < kGarages; g++) n += owned(g);
+    for (int g = 0; g < kLots; g++) n += owned(g);
     return n;
 }
 
@@ -555,7 +554,7 @@ bool give(int g) {
     at<uint64_t>(request) = g_types[0].found;
     at<uint32_t>(request + 0x08) = kReason;
     at<uint32_t>(request + 0x10) = 0x0537AEB1;
-    at<uint32_t>(request + 0x14) = kAward + static_cast<uint32_t>(g);
+    at<uint32_t>(request + 0x14) = kAll[g].award;
     at<uint64_t>(info) = g_types[1].found;
     const uint64_t batch = call(0x63DA4F4BDF9233AAull, {s32(kOwnerA), s32(static_cast<int32_t>(kReason)), s32(-1)});
     call(0x3478D513180FEE2Full, {batch, reinterpret_cast<uint64_t>(request)});
@@ -567,7 +566,7 @@ bool give(int g) {
         host::wait(0);
     }
     const bool ok = owned(g);
-    game::logf("garage %d of %d given: %s (status %d)", g + 1, kGarages, ok ? "yes" : "NO", status);
+    game::logf("the lot by home %d given: %s (status %d)", kAll[g].home, ok ? "yes" : "NO", status);
     return ok;
 }
 
@@ -586,10 +585,10 @@ void letCarsGo() {
     if (!who || GetTickCount64() < next) return;
     next = GetTickCount64() + 100;
     if (!ours(kPlaces) || !inFrozenCar()) return;
-    o_enter(kPlace, kInGarage, who, kGarageArea);
+    o_enter(kAll[kTower].place, kInGarage, who, kGarageArea);
     bool frozen = true;
     for (const ULONGLONG end = GetTickCount64() + 2000; frozen && GetTickCount64() < end; frozen = inFrozenCar()) host::wait(0);
-    o_leave(kPlace, kInGarage, who, kGarageArea);
+    o_leave(kAll[kTower].place, kInGarage, who, kGarageArea);
     game::logf(frozen ? "the game did not let the stored car go" : "the stored cars can be driven");
     if (frozen) next = GetTickCount64() + 5000;
 }
@@ -603,7 +602,7 @@ Listed listed() {
     if (!copy(&p, g_base + kList, 8) || !copy(&n, g_base + kList + 8, 2) || !p) return l;
     uint32_t r[kListStride / 4];
     for (int i = 0; i < n; i++)
-        if (copy(r, p + size_t(i) * kListStride, kListStride) && r[0] - kItem < static_cast<uint32_t>(kGarages)) l.known++, l.counted += r[2] != 0;
+        if (copy(r, p + size_t(i) * kListStride, kListStride) && lots::byItem(r[0]) >= 0) l.known++, l.counted += r[2] != 0;
     return l;
 }
 
@@ -626,7 +625,7 @@ void stop() {
 
 void script() {
     while (!g_ready || !g_hooked) host::wait(0);
-    if (g_cars) game::logf("%d spots; %d kinds of cars fit in them", kTowerBayCount, g_cars);
+    if (g_cars) game::logf("%d spots; %d kinds of cars fit in them", rules::kSpots, g_cars);
     if (!ours(kPlaces)) add(kPlaces);  // a hot reload mid-game: the older copy took ours out
     rules::GrantGate gate;
     int loads = g_loads, had = -1;
@@ -647,17 +646,12 @@ void script() {
         const Listed l = playing ? listed() : Listed{};
         const int has = playing ? ownedCount() : 0;
         if (playing && has != had) {  // what the player owns was still loading: wait again
-            game::logf("%d of %d garages owned; the game lists %d and counts %d", has, kGarages, l.known, l.counted);
+            game::logf("%d of %d lots owned; the game lists %d and counts %d", has, kLots, l.known, l.counted);
             had = has;
-            if (has < kGarages) gate.saveLoaded();
+            if (!owned(kTower)) gate.saveLoaded();
         }
-        if (!gate.ask(now, playing && ours(kPlaces), l.known == kGarages, has == kGarages)) continue;
-        for (int g = 0; g < kGarages; g++)
-            if (!owned(g) && !give(g)) break;
-        had = ownedCount();
-        const Listed after = listed();
-        game::logf("%d of %d garages owned; the game lists %d and counts %d", had, kGarages, after.known, after.counted);
-        if (had == kGarages) host::notify("The car park in Pegassi Tower is yours. Register a car as usual to use it.");
+        if (!gate.ask(now, playing && ours(kPlaces), l.known == kLots, playing && owned(kTower))) continue;
+        if (give(kTower)) host::notify("The car park in Pegassi Tower is yours. Register a car as usual to use it.");
         else host::notify("The garage could not be given completely. See vise.log");
     }
 }
