@@ -30,8 +30,6 @@ int nearLot(float x, float y, int before) {
     return -1;
 }
 
-bool outOfSight(int lot, float x, float y) { return toSpaces(lot, x, y) >= 100; }
-
 bool atSpaces(int lot, float x, float y, bool before) { return toSpaces(lot, x, y) < (before ? 25 : 15); }
 
 bool keptFree(float x, float y, float z) {

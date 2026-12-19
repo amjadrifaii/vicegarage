@@ -41,8 +41,8 @@ constexpr int byPlace(uint32_t place) {
 // away. That far, because the game puts no car out where the player is looking. before: the
 // answer so far. -1: none. Never the tower: the game has an area of its own there.
 int nearLot(float x, float y, int before);
-// Far enough from that lot to have its cars taken in and put out anew: 100 m from its nearest space.
-bool outOfSight(int lot, float x, float y);
+// Whether to have the cars of the lot the player is at taken in and put out anew, as one was stored there at that time (0: none).
+constexpr bool putOutAnew(uint64_t storedMs, uint64_t nowMs, bool atSpaces) { return storedMs && nowMs - storedMs >= 2000 && !atSpaces; }
 // At the spaces of that lot themselves: within 15 m of one, and then until 25 m away.
 bool atSpaces(int lot, float x, float y, bool before);
 
