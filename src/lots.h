@@ -41,8 +41,16 @@ constexpr int byPlace(uint32_t place) {
 // away. That far, because the game puts no car out where the player is looking. before: the
 // answer so far. -1: none. Never the tower: the game has an area of its own there.
 int nearLot(float x, float y, int before);
+// The lot the player is at, and as whom. look says what to tell the game: the character by left lot left (-1: nobody), and the one
+// played now came to lot came. here: nearLot's answer, now: the character played, 0 as long as that isn't known.
+struct Visit {
+    struct Say { int left = -1; uint32_t by = 0; int came = -1; };
+    int lot = -1;
+    uint32_t who = 0;
+    Say look(int here, uint32_t now);
+};
 // Whether to have the cars of the lot the player is at taken in and put out anew, as one was stored there at that time (0: none).
-constexpr bool putOutAnew(uint64_t storedMs, uint64_t nowMs, bool atSpaces) { return storedMs && nowMs - storedMs >= 2000 && !atSpaces; }
+constexpr bool putOutAnew(uint64_t storedMs, uint64_t nowMs, bool atSpaces) { return storedMs && nowMs >= storedMs + 2000 && !atSpaces; }
 // At the spaces of that lot themselves: within 15 m of one, and then until 25 m away.
 bool atSpaces(int lot, float x, float y, bool before);
 

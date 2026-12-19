@@ -30,6 +30,16 @@ int nearLot(float x, float y, int before) {
     return -1;
 }
 
+Visit::Say Visit::look(int here, uint32_t now) {
+    Say say;
+    if (here == lot && (lot < 0 || !now || now == who)) return say;
+    if (lot >= 0) say.left = lot, say.by = who;
+    lot = now ? here : -1;
+    who = now;
+    say.came = lot;
+    return say;
+}
+
 bool atSpaces(int lot, float x, float y, bool before) { return toSpaces(lot, x, y) < (before ? 25 : 15); }
 
 bool keptFree(float x, float y, float z) {

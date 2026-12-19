@@ -299,7 +299,7 @@ void* hkBuild(void* a, void* b, void* c, void* d) {
     if (before != after) g_loads++;
     return r;
 }
-void* hkFree(void* a, void* b, void* c, void* d) { takePlacesOut(); return o_free(a, b, c, d); }
+void* hkFree(void* a, void* b, void* c, void* d) { takePlacesOut(); g_loads++; return o_free(a, b, c, d); }
 void* hkExit(void* a, void* b, void* c, void* d) { takePlacesOut(); return o_exit(a, b, c, d); }
 
 // The game lists a garage's free spots, and its taken ones, with room for 15 each, and writes past the end when there are
@@ -416,12 +416,13 @@ uint32_t hkNearest(const float* from, uint32_t* garage, void* spot, const uint32
     const int to = t_to;
     t_from = t_to = -1;
     if (ordered >= 0 && (to < 0 || to == ordered)) *garage = 0, found = 0;
-    if (const int lot = *garage ? to : ordered; lot >= 0) g_stored[lot] = GetTickCount64();
-    static std::atomic<int> said{-9};
-    const int now = ordered * 10 + to;
+    const int went = found & 0xFF ? lots::byPlace(*garage) : ordered;  // where the game really puts it, -1: a garage of its own
+    if (went >= 0) g_stored[went] = GetTickCount64();
+    static std::atomic<int> said{-99};
+    const int now = ordered * 10 + went;
     if (said.exchange(now) != now) {
         if (ordered >= 0 && !(found & 0xFF)) game::logf("the car put away takes the ordered one's space in the lot by home %d", kAll[ordered].home);
-        else if (to >= 0) game::logf("cars put away now go to the lot by home %d", kAll[to].home);
+        else if (went >= 0) game::logf("cars put away now go to the lot by home %d", kAll[went].home);
         else game::logf("cars put away now go to a garage of the game's own");
     }
     return found;
@@ -478,8 +479,12 @@ constexpr uint32_t kParkCount = 0xA951CCC, kParks = 0xA951CD0;
 struct OurRows {  // remembered per car park, as the game asks about 50 times a second
     uint8_t *park = nullptr, *list = nullptr;
     float x = 0, y = 0;
-    std::vector<uint8_t*> rows;
-    std::vector<bool> marked;  // by us
+    struct Row { int index; uint8_t* at; bool marked; };  // marked: by us
+    std::vector<Row> rows;
+    bool still(const Row& r) const {  // the car park has that row yet
+        uint8_t* now = nullptr;
+        return copy(&now, list + size_t(r.index) * 8, 8) && now == r.at;
+    }
 };
 SRWLOCK g_rowLock = SRWLOCK_INIT;
 OurRows g_ourRows[8];
@@ -491,15 +496,14 @@ OurRows& rowsOf(uint8_t* park) {
     for (OurRows& r : g_ourRows)
         if (r.park == park && r.list == list && r.x == x && r.y == y) return r;
     OurRows& r = g_ourRows[g_nextRows++ % 8];
-    r = OurRows{park, list, x, y, {}, {}};
+    r = OurRows{park, list, x, y, {}};
     for (int i = 0, n = at<uint16_t>(park + 8); i < n; i++) {
         uint8_t *row = nullptr, head[0x12], space[0x1C];
         if (!copy(&row, list + size_t(i) * 8, 8) || !copy(head, row, sizeof(head))) continue;
         for (int k = 0; k < at<uint16_t>(head + 0x10); k++) {
             if (!copy(space, at<uint8_t*>(head + 8) + size_t(k) * 0x1C, sizeof(space))) break;
             if (!lots::keptFree(at<float>(space + 0x0C), at<float>(space + 0x10), at<float>(space + 0x14))) continue;
-            r.rows.push_back(row);
-            r.marked.push_back(false);
+            r.rows.push_back({i, row, false});
             break;
         }
     }
@@ -508,13 +512,17 @@ OurRows& rowsOf(uint8_t* park) {
 }
 void keepFree(uint8_t* park) {
     AcquireSRWLockExclusive(&g_rowLock);
-    OurRows& r = rowsOf(park);
-    for (size_t i = 0; i < r.rows.size(); i++) {
+    OurRows* known = &rowsOf(park);
+    if (!std::all_of(known->rows.begin(), known->rows.end(), [&](const OurRows::Row& r) { return known->still(r); })) {
+        known->park = nullptr;  // the game loaded it anew in the same place
+        known = &rowsOf(park);
+    }
+    for (OurRows::Row& r : known->rows) {
         uint16_t flags = 0;
         const float none = 0;
-        if (!copy(r.rows[i] + 0x38, &none, 4) || !copy(&flags, r.rows[i] + 0x18, 2) || (flags & kNotInUse)) continue;
+        if (!copy(r.at + 0x38, &none, 4) || !copy(&flags, r.at + 0x18, 2) || (flags & kNotInUse)) continue;
         flags |= kNotInUse;
-        r.marked[i] = copy(r.rows[i] + 0x18, &flags, 2);
+        r.marked = copy(r.at + 0x18, &flags, 2);
     }
     ReleaseSRWLockExclusive(&g_rowLock);
 }
@@ -528,11 +536,11 @@ void giveRowsBack() {
             for (OurRows& r : g_ourRows) {
                 uint8_t* list = nullptr;
                 if (!park || r.park != park || !copy(&list, park, 8) || list != r.list) continue;
-                for (size_t k = 0; k < r.rows.size(); k++) {
+                for (const OurRows::Row& k : r.rows) {
                     uint16_t flags = 0;
-                    if (!r.marked[k] || !copy(&flags, r.rows[k] + 0x18, 2)) continue;
+                    if (!k.marked || !r.still(k) || !copy(&flags, k.at + 0x18, 2)) continue;
                     flags &= static_cast<uint16_t>(~kNotInUse);
-                    copy(r.rows[k] + 0x18, &flags, 2);
+                    copy(k.at + 0x18, &flags, 2);
                 }
             }
     ReleaseSRWLockExclusive(&g_rowLock);
@@ -717,7 +725,7 @@ void letCarsGo(uint32_t place, uint32_t who) {
 // The lots without an area on the map: says to the game what it says by itself at the tower, when the player comes and goes.
 class AtLots {
 public:
-    void saveLoaded() { lot_ = -1, spots_ = false; }
+    void saveLoaded() { at_ = {}, spots_ = false; }
     void look(ULONGLONG now) {
         if (now < next_ || !ours(kPlaces)) return;
         next_ = now + 250;
@@ -727,42 +735,40 @@ public:
         float p[2];
         memcpy(p, &xy, sizeof(p));
         if (p[0] == 0 && p[1] == 0) return;
-        int lot = lots::nearLot(p[0], p[1], lot_);
-        if (lot >= 0 && !g_owned[lot]) lot = -1;
-        if (lot != lot_) {
-            if (lot_ >= 0) {
-                if (spots_) say(o_leave, kAtSpots);
-                say(o_leave, kOnProperty);
-                say(o_leave, kNear);
-                game::logf("the player left the lot by home %d", kAll[lot_].home);
-                lot_ = -1, spots_ = false;
-            }
-            if (lot < 0 || !g_who) return;  // who is played comes from the game: it says so at any place of its own
-            lot_ = lot, who_ = g_who;
-            g_stored[lot] = 0;
-            say(o_enter, kNear);
-            say(o_enter, kOnProperty);
-            game::logf("the player is at the lot by home %d", kAll[lot_].home);
+        int here = lots::nearLot(p[0], p[1], at_.lot);
+        if (here >= 0 && !g_owned[here]) here = -1;
+        // Who is played comes from the game, which says so at any place of its own. After a change of character the first one leaves.
+        const lots::Visit::Say change = at_.look(here, g_who);
+        if (change.left >= 0) {
+            if (spots_) say(o_leave, kAtSpots, change.left, change.by);
+            leave(change.left, change.by);
+            spots_ = false;
+            game::logf("the player left the lot by home %d", kAll[change.left].home);
         }
-        if (lot_ < 0) return;
-        if (const bool spots = lots::atSpaces(lot_, p[0], p[1], spots_); spots != spots_) spots_ = spots, say(spots ? o_enter : o_leave, kAtSpots);
+        if (change.came >= 0) {
+            g_stored[change.came] = 0;
+            say(o_enter, kNear, change.came, at_.who);
+            say(o_enter, kOnProperty, change.came, at_.who);
+            game::logf("the player is at the lot by home %d", kAll[change.came].home);
+        }
+        if (at_.lot < 0) return;
+        if (const bool spots = lots::atSpaces(at_.lot, p[0], p[1], spots_); spots != spots_) spots_ = spots, say(spots ? o_enter : o_leave, kAtSpots, at_.lot, at_.who);
         // The game puts the stored cars out on arrival only. One stored since then needs another arrival, which the next look is.
-        if (lots::putOutAnew(g_stored[lot_], now, spots_)) {
-            say(o_leave, kOnProperty);
-            say(o_leave, kNear);
-            game::logf("the cars at the lot by home %d changed: put out anew", kAll[lot_].home);
-            lot_ = -1;
+        if (lots::putOutAnew(g_stored[at_.lot], now, spots_)) {
+            leave(at_.lot, at_.who);
+            game::logf("the cars at the lot by home %d changed: put out anew", kAll[at_.lot].home);
+            at_ = {};
         }
     }
     void letGo() const {
-        if (lot_ >= 0) letCarsGo(kAll[lot_].place, who_);
+        if (at_.lot >= 0) letCarsGo(kAll[at_.lot].place, at_.who);
         else letCarsGo(kAll[kTower].place, g_visitor);
     }
 private:
-    void say(Moved f, uint32_t kind) const { f(kAll[lot_].place, kind, who_, kAll[lot_].area); }
-    int lot_ = -1;
+    static void say(Moved f, uint32_t kind, int lot, uint32_t who) { f(kAll[lot].place, kind, who, kAll[lot].area); }
+    static void leave(int lot, uint32_t who) { say(o_leave, kOnProperty, lot, who), say(o_leave, kNear, lot, who); }
+    lots::Visit at_;
     bool spots_ = false;
-    uint32_t who_ = 0;
     ULONGLONG next_ = 0;
 };
 
@@ -818,6 +824,7 @@ void script() {
             loads = g_loads;
             had = -1, homeWas = 0;
             for (auto& o : g_owned) o = false;
+            look = 0;  // and which are owned now, at once
             gate.saveLoaded();
             at.saveLoaded();
         }
