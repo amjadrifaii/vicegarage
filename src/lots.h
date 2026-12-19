@@ -37,7 +37,8 @@ constexpr int byPlace(uint32_t place) {
     return -1;
 }
 
-// Which lot's cars should be out, for a player at x, y: within 80 m of one of its spaces, and then until 100 m away. before: the
+// Which lot's cars should be out, for a player at x, y: within 200 m of one of its spaces, and then until 230 m
+// away. That far, because the game puts no car out where the player is looking. before: the
 // answer so far. -1: none. Never the tower: the game has an area of its own there.
 int nearLot(float x, float y, int before);
 // At the spaces of that lot themselves: within 15 m of one, and then until 25 m away.
@@ -47,5 +48,7 @@ bool atSpaces(int lot, float x, float y, bool before);
 // home 3's lot, where no car of the player's goes either.
 inline constexpr Bay kHandicap{-406.159f, 1270.867f, 10.120f, 0};
 bool keptFree(float x, float y, float z);
+// Whether a car park with its middle there can have such spaces.
+bool mayHoldSpaces(float x, float y);
 
 }  // namespace lots

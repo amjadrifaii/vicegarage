@@ -24,9 +24,9 @@ static float toSpaces(int lot, float x, float y) {
 }
 
 int nearLot(float x, float y, int before) {
-    if (before >= 0 && toSpaces(before, x, y) < 100) return before;
+    if (before >= 0 && toSpaces(before, x, y) < 230) return before;
     for (int lot = 0; lot < kTower; lot++)
-        if (toSpaces(lot, x, y) < 80) return lot;
+        if (toSpaces(lot, x, y) < 200) return lot;
     return -1;
 }
 
@@ -37,6 +37,12 @@ bool keptFree(float x, float y, float z) {
     for (int lot = 0; lot < kTower; lot++)
         if (std::any_of(kAll[lot].bays, kAll[lot].bays + kAll[lot].count, is)) return true;
     return is(kHandicap);
+}
+
+bool mayHoldSpaces(float x, float y) {
+    for (int lot = 0; lot < kTower; lot++)
+        if (toSpaces(lot, x, y) < 80) return true;
+    return false;
 }
 
 bool onSale(int lot, int home) { return home >= lot + 2; }

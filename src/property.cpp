@@ -540,7 +540,7 @@ void hkFill(uint8_t* carPark) {  // +0x70 its middle, +0x10C how full it should 
     const bool tower = bays::inside(g_tower, {middle[0], middle[1], middle[2]});
     if (tower) at<float>(carPark + 0x10C) = 0;
     o_fill(carPark);
-    if (!tower && lots::nearLot(middle[0], middle[1], -1) >= 0) keepFree(carPark);
+    if (!tower && lots::mayHoldSpaces(middle[0], middle[1])) keepFree(carPark);
 }
 
 bool untouched(const Hook& h) {
@@ -732,12 +732,14 @@ public:
                 if (spots_) say(o_leave, kAtSpots);
                 say(o_leave, kOnProperty);
                 say(o_leave, kNear);
+                game::logf("the player left the lot by home %d", kAll[lot_].home);
                 lot_ = -1, spots_ = false;
             }
             if (lot < 0 || !g_who) return;  // who is played comes from the game: it says so at any place of its own
             lot_ = lot, who_ = g_who;
             say(o_enter, kNear);
             say(o_enter, kOnProperty);
+            game::logf("the player is at the lot by home %d", kAll[lot_].home);
         }
         if (lot_ < 0) return;
         if (const bool spots = lots::atSpaces(lot_, p[0], p[1], spots_); spots != spots_) spots_ = spots, say(spots ? o_enter : o_leave, kAtSpots);
