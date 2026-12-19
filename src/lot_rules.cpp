@@ -42,11 +42,11 @@ Visit::Say Visit::look(int here, uint32_t now) {
 
 bool atSpaces(int lot, float x, float y, bool before) { return toSpaces(lot, x, y) < (before ? 25 : 15); }
 
-bool keptFree(float x, float y, float z) {
+int lotOfSpace(float x, float y, float z) {
     const auto is = [&](const Bay& b) { return std::hypot(b.x - x, b.y - y, b.z - z) < 1; };
     for (int lot = 0; lot < kTower; lot++)
-        if (std::any_of(kAll[lot].bays, kAll[lot].bays + kAll[lot].count, is)) return true;
-    return is(kHandicap);
+        if (std::any_of(kAll[lot].bays, kAll[lot].bays + kAll[lot].count, is)) return lot;
+    return is(kHandicap) ? 1 : -1;
 }
 
 bool mayHoldSpaces(float x, float y) {

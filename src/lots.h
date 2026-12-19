@@ -54,10 +54,10 @@ constexpr bool putOutAnew(uint64_t storedMs, uint64_t nowMs, bool atSpaces) { re
 // At the spaces of that lot themselves: within 15 m of one, and then until 25 m away.
 bool atSpaces(int lot, float x, float y, bool before);
 
-// Whether the game's own cars have to stay away from the space at that position: ours, and the handicap space between those of
-// home 3's lot, where no car of the player's goes either.
+// The lot a space at that position belongs to, -1: none. Once it is owned the game's own cars have to stay away from there. Also the
+// handicap space between those of home 3's lot, where no car of the player's goes either. Not the tower's: that is a car park of its own.
 inline constexpr Bay kHandicap{-406.159f, 1270.867f, 10.120f, 0};
-bool keptFree(float x, float y, float z);
+int lotOfSpace(float x, float y, float z);
 // Whether a car park with its middle there can have such spaces.
 bool mayHoldSpaces(float x, float y);
 

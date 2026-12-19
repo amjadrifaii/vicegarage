@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cfloat>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -468,7 +469,9 @@ void hkLeave(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
     if (place == kTowerPlace && kind == kNear) g_visitor = 0;
 }
 
-// The game parks cars of its own in its car parks. Not in ours: those bays are for the player's cars.
+// The game parks cars of its own in its car parks. Not in a lot the player owns: those bays are for the player's cars. Until it is
+// known what is owned, as while a save loads, all of them are kept free.
+std::atomic<bool> g_keep[kLots] = {true, true, true, true};
 void (*o_fill)(uint8_t* carPark);
 std::vector<bays::Area> g_tower;
 // The other lots are a few rows of a larger car park, and only those stay empty. A row: +0x08 its single spaces (0x1C each, position
@@ -479,7 +482,7 @@ constexpr uint32_t kParkCount = 0xA951CCC, kParks = 0xA951CD0;
 struct OurRows {  // remembered per car park, as the game asks about 50 times a second
     uint8_t *park = nullptr, *list = nullptr;
     float x = 0, y = 0;
-    struct Row { int index; uint8_t* at; bool marked; };  // marked: by us
+    struct Row { int index; uint8_t* at; int lot; bool marked; };  // marked: by us
     std::vector<Row> rows;
     bool still(const Row& r) const {  // the car park has that row yet
         uint8_t* now = nullptr;
@@ -502,12 +505,13 @@ OurRows& rowsOf(uint8_t* park) {
         if (!copy(&row, list + size_t(i) * 8, 8) || !copy(head, row, sizeof(head))) continue;
         for (int k = 0; k < at<uint16_t>(head + 0x10); k++) {
             if (!copy(space, at<uint8_t*>(head + 8) + size_t(k) * 0x1C, sizeof(space))) break;
-            if (!lots::keptFree(at<float>(space + 0x0C), at<float>(space + 0x10), at<float>(space + 0x14))) continue;
-            r.rows.push_back({i, row, false});
+            const int lot = lots::lotOfSpace(at<float>(space + 0x0C), at<float>(space + 0x10), at<float>(space + 0x14));
+            if (lot < 0) continue;
+            r.rows.push_back({i, row, lot, false});
             break;
         }
     }
-    if (!r.rows.empty()) game::logf("%d rows of the car park at %.0f, %.0f are kept free for stored cars", static_cast<int>(r.rows.size()), x, y);
+    if (!r.rows.empty()) game::logf("%d rows of the car park at %.0f, %.0f are for stored cars, once owned", static_cast<int>(r.rows.size()), x, y);
     return r;
 }
 void keepFree(uint8_t* park) {
@@ -520,9 +524,10 @@ void keepFree(uint8_t* park) {
     for (OurRows::Row& r : known->rows) {
         uint16_t flags = 0;
         const float none = 0;
-        if (!copy(r.at + 0x38, &none, 4) || !copy(&flags, r.at + 0x18, 2) || (flags & kNotInUse)) continue;
-        flags |= kNotInUse;
-        r.marked = copy(r.at + 0x18, &flags, 2);
+        const bool keep = g_keep[r.lot];
+        if ((!keep && !r.marked) || (keep && !copy(r.at + 0x38, &none, 4)) || !copy(&flags, r.at + 0x18, 2)) continue;
+        const uint16_t now = static_cast<uint16_t>(keep ? flags | kNotInUse : flags & ~kNotInUse);
+        if (now != flags && copy(r.at + 0x18, &now, 2)) r.marked = keep;
     }
     ReleaseSRWLockExclusive(&g_rowLock);
 }
@@ -548,7 +553,9 @@ void giveRowsBack() {
 void hkFill(uint8_t* carPark) {  // +0x70 its middle, +0x10C how full it should be instead of what its kind says
     const float* middle = reinterpret_cast<const float*>(carPark + 0x70);
     const bool tower = bays::inside(g_tower, {middle[0], middle[1], middle[2]});
-    if (tower) at<float>(carPark + 0x10C) = 0;
+    static std::atomic<bool> emptied{false};
+    if (tower && g_keep[kTower]) at<float>(carPark + 0x10C) = 0, emptied = true;
+    else if (tower && emptied.exchange(false)) at<float>(carPark + 0x10C) = FLT_MAX;  // what the game has there: nothing instead
     o_fill(carPark);
     if (!tower && lots::mayHoldSpaces(middle[0], middle[1])) keepFree(carPark);
 }
@@ -824,6 +831,7 @@ void script() {
             loads = g_loads;
             had = -1, homeWas = 0;
             for (auto& o : g_owned) o = false;
+            for (auto& k : g_keep) k = true;
             look = 0;  // and which are owned now, at once
             gate.saveLoaded();
             at.saveLoaded();
@@ -838,7 +846,10 @@ void script() {
         const bool playing = (call(0xD1F0E9882BD42914ull, {player, half}) & 0xFF) != 0 && ours(kPlaces);  // DOES_ENTITY_EXIST
         const Listed l = playing ? listed() : Listed{};
         const int home = gate.ask(now, playing, l.home);
-        for (int g = 0; g < kLots; g++) g_owned[g] = playing && ownsLot(g);
+        for (int g = 0; g < kLots; g++) {
+            g_owned[g] = playing && ownsLot(g);
+            g_keep[g] = !playing || g_owned[g];
+        }
         if (!playing) continue;
         if (const int has = ownedCount(); has != had) {
             had = has;
