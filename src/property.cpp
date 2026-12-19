@@ -361,6 +361,7 @@ uint32_t relay(Relay* r, void* spot) {
 // Which of our lots the car goes to that is being put away: the first in the order with room (lot_rules.h).
 std::atomic<bool> g_owned[kLots];  // the script keeps these up to date
 lots::Order g_order = lots::kHighestFirst;
+std::atomic<uint32_t> g_changed{0};  // a bit per lot that got a car since the player came near it
 thread_local int t_from = -1;       // the lot the ordered car comes from, during the search for a spot
 thread_local int t_to = -1;         // and where that search sends the other one
 #ifdef VG_TEST_FULL  // for testing only: a bit per lot that counts as full, also when the ordered car leaves a space there
@@ -415,6 +416,7 @@ uint32_t hkNearest(const float* from, uint32_t* garage, void* spot, const uint32
     const int to = t_to;
     t_from = t_to = -1;
     if (ordered >= 0 && (to < 0 || to == ordered)) *garage = 0, found = 0;
+    if (const int lot = *garage ? to : ordered; lot >= 0) g_changed |= 1u << lot;
     static std::atomic<int> said{-9};
     const int now = ordered * 10 + to;
     if (said.exchange(now) != now) {
@@ -737,12 +739,20 @@ public:
             }
             if (lot < 0 || !g_who) return;  // who is played comes from the game: it says so at any place of its own
             lot_ = lot, who_ = g_who;
+            g_changed &= ~(1u << lot);
             say(o_enter, kNear);
             say(o_enter, kOnProperty);
             game::logf("the player is at the lot by home %d", kAll[lot_].home);
         }
         if (lot_ < 0) return;
         if (const bool spots = lots::atSpaces(lot_, p[0], p[1], spots_); spots != spots_) spots_ = spots, say(spots ? o_enter : o_leave, kAtSpots);
+        // The game puts the stored cars out on arrival only. One stored since then needs another arrival, which the next look is.
+        if (!spots_ && (g_changed >> lot_ & 1) && lots::outOfSight(lot_, p[0], p[1])) {
+            say(o_leave, kOnProperty);
+            say(o_leave, kNear);
+            game::logf("the cars at the lot by home %d changed: put out anew", kAll[lot_].home);
+            lot_ = -1;
+        }
     }
     void letGo() const {
         if (lot_ >= 0) letCarsGo(kAll[lot_].place, who_);
