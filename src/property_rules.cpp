@@ -93,17 +93,4 @@ bool Settled::ask(uint64_t nowMs, uint64_t rows, int count, int known) {
     return count > known && nowMs >= next_;
 }
 
-bool GrantGate::ask(uint64_t nowMs, bool playing, bool known, bool owned) {
-    if (owned) done_ = true;
-    if (done_) return false;
-    if (!playing || !known) {
-        since_ = 0;
-        return false;
-    }
-    if (!since_) since_ = nowMs;
-    if (nowMs - since_ < 10000) return false;
-    done_ = true;
-    return true;
-}
-
 }  // namespace rules

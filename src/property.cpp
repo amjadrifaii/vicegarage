@@ -494,14 +494,14 @@ DWORD WINAPI keepRows(void* module) {
 // ---- handing it out ----
 uint64_t call(uint64_t id, std::initializer_list<uint64_t> args, uint64_t* second = nullptr) { return host::native(id, args, second); }
 uint64_t s32(int32_t v) { return static_cast<uint64_t>(static_cast<int64_t>(v)); }
-bool owned(int g) {
+bool ownsLot(int g) {
     for (int32_t who : {kOwnerA, kOwnerB})
         if (static_cast<int>(call(0x0368842118780FA2ull, {s32(who), kAll[g].item, 1})) > 0) return true;
     return false;
 }
 int ownedCount() {
     int n = 0;
-    for (int g = 0; g < kLots; g++) n += owned(g);
+    for (int g = 0; g < kLots; g++) n += ownsLot(g);
     return n;
 }
 
@@ -537,7 +537,7 @@ HANDLE thread(LPTHREAD_START_ROUTINE f) {  // it holds the module until it ends
     return t;
 }
 
-bool give(int g) {
+bool giveLot(int g) {
     if (!g_searched) {
         if (const HANDLE t = thread(search)) CloseHandle(t);
         else return false;
@@ -561,11 +561,11 @@ bool give(int g) {
     call(0xDBEAF62AAB3C57DDull, {batch, reinterpret_cast<uint64_t>(info)});
     const uint64_t token = call(0x0F6ED769F4BE5742ull, {batch});
     int status = 0;
-    for (const ULONGLONG end = GetTickCount64() + 5000; GetTickCount64() < end && !owned(g);) {
+    for (const ULONGLONG end = GetTickCount64() + 5000; GetTickCount64() < end && !ownsLot(g);) {
         if (const int s = static_cast<int>(call(0x370F26D5ED02CF31ull, {s32(kOwnerA), token}))) status = s;
         host::wait(0);
     }
-    const bool ok = owned(g);
+    const bool ok = ownsLot(g);
     game::logf("the lot by home %d given: %s (status %d)", kAll[g].home, ok ? "yes" : "NO", status);
     return ok;
 }
@@ -593,16 +593,22 @@ void letCarsGo() {
     if (frozen) next = GetTickCount64() + 5000;
 }
 
-// How many of ours are in the game's property list, and how many of those it counts as owned.
-struct Listed { int known = 0, counted = 0; };
+// The game's property list: which of our lots it knows, and which homes the player has. The story takes a home away again.
+constexpr uint32_t kHomes[6] = {0, 0, 0x2BFC1C7D, 0x3BBF01DD, 0x5C9C70E7, 0x01C675FB};
+struct Listed { int known = 0, home = 0; };
 Listed listed() {
     Listed l;
     uint8_t* p = nullptr;
     uint16_t n = 0;
     if (!copy(&p, g_base + kList, 8) || !copy(&n, g_base + kList + 8, 2) || !p) return l;
     uint32_t r[kListStride / 4];
-    for (int i = 0; i < n; i++)
-        if (copy(r, p + size_t(i) * kListStride, kListStride) && lots::byItem(r[0]) >= 0) l.known++, l.counted += r[2] != 0;
+    bool has[6] = {};
+    for (int i = 0; i < n; i++) {
+        if (!copy(r, p + size_t(i) * kListStride, kListStride)) break;
+        l.known += lots::byItem(r[0]) >= 0;
+        for (int h = 2; h < 6; h++) has[h] |= r[0] == kHomes[h] && r[2] == 2;
+    }
+    l.home = lots::homeReached(has);
     return l;
 }
 
@@ -623,17 +629,20 @@ void stop() {
     g_keeper = nullptr;
 }
 
+bool owned(int lot) { return ownsLot(lot); }
+bool give(int lot) { return ownsLot(lot) || giveLot(lot); }
+
 void script() {
     while (!g_ready || !g_hooked) host::wait(0);
     if (g_cars) game::logf("%d spots; %d kinds of cars fit in them", rules::kSpots, g_cars);
     if (!ours(kPlaces)) add(kPlaces);  // a hot reload mid-game: the older copy took ours out
-    rules::GrantGate gate;
-    int loads = g_loads, had = -1;
+    lots::HomeGate gate;
+    int loads = g_loads, had = -1, homeWas = 0;
     ULONGLONG look = 0;
     for (;; host::wait(0)) {
         if (loads != g_loads) {
             loads = g_loads;
-            had = -1;
+            had = -1, homeWas = 0;
             gate.saveLoaded();
         }
         letCarsGo();
@@ -642,17 +651,25 @@ void script() {
         look = now + 500;
         uint64_t half = 0;  // a handle is two values
         const uint64_t player = call(0x6471F11FF69D8A77ull, {}, &half);                        // PLAYER_PED_ID
-        const bool playing = (call(0xD1F0E9882BD42914ull, {player, half}) & 0xFF) != 0;  // DOES_ENTITY_EXIST
+        const bool playing = (call(0xD1F0E9882BD42914ull, {player, half}) & 0xFF) != 0 && ours(kPlaces);  // DOES_ENTITY_EXIST
         const Listed l = playing ? listed() : Listed{};
-        const int has = playing ? ownedCount() : 0;
-        if (playing && has != had) {  // what the player owns was still loading: wait again
-            game::logf("%d of %d lots owned; the game lists %d and counts %d", has, kLots, l.known, l.counted);
+        const int home = gate.ask(now, playing, l.home);
+        if (!playing) continue;
+        if (const int has = ownedCount(); has != had) {
             had = has;
-            if (!owned(kTower)) gate.saveLoaded();
+            game::logf("%d of %d lots owned, %d known to the game", has, kLots, l.known);
+            for (int g = 0; g < kLots; g++)
+                if (ownsLot(g)) game::logf("owned: the lot by home %d, %d spaces", kAll[g].home, kAll[g].count);
         }
-        if (!gate.ask(now, playing && ours(kPlaces), l.known == kLots, playing && owned(kTower))) continue;
-        if (give(kTower)) host::notify("The car park in Pegassi Tower is yours. Register a car as usual to use it.");
-        else host::notify("The garage could not be given completely. See vise.log");
+        if (home && home != homeWas) {
+            homeWas = home;
+            game::logf("home %d reached", home);
+        }
+        for (int g = 0; g < kLots; g++)
+            if (lots::onSale(g, home) && listing::unlocked(g) == 0) {
+                listing::unlock(g);
+                game::logf("the lot by home %d is now for sale: %s", kAll[g].home, listing::unlocked(g) == 1 ? "yes" : "NO");
+            }
     }
 }
 

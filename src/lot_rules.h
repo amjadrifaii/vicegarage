@@ -1,5 +1,6 @@
 // The rules of the parking lots: which are on sale, and which one a car goes to. No game calls here.
 #pragma once
+#include <cstdint>
 
 namespace lots {
 
@@ -7,6 +8,16 @@ constexpr int kLots = 4;  // 0, 1, 2: the lots by the second, third and fourth h
 
 // The furthest home the player owns, 2 to 5 (ownsHome is indexed by that number). 0: none of them.
 int homeReached(const bool (&ownsHome)[6]);
+// That home once it can be trusted: the same for 3 seconds of play since the save was loaded. Until then 0, as right after
+// loading the game still lists the homes of the save before.
+class HomeGate {
+public:
+    void saveLoaded() { since_ = 0; }
+    int ask(uint64_t nowMs, bool playing, int home);
+private:
+    uint64_t since_ = 0;
+    int home_ = 0;
+};
 // A lot is for sale from its own home on, also after the story has taken that home away again.
 bool onSale(int lot, int home);
 
