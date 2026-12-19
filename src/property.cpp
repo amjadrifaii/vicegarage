@@ -15,6 +15,7 @@
 #include "host.h"
 #include "listing.h"
 #include "lots.h"
+#include "names.h"
 #include "property_rules.h"
 #include "rows.h"
 
@@ -265,6 +266,7 @@ bool add(int i) {
         if (q.present) continue;
         memcpy(row, like, t.stride);
         rekey(row, t.stride, lot);
+        if (t.inPlace) at<uint32_t>(row + 0x38) = at<uint32_t>(row + 0x3C) = lot.region;
         if (t.inPlace && !parkAt(row, lot)) return release(a), no("its garage is not as expected");
         rules::insert(a, m, t.stride, q.at, row);
         m++;
@@ -602,6 +604,7 @@ bool hook() {
             host::unhook();
             return false;
         }
+    if (const char* why = names::add(g_base)) game::logf("the lots have no names in the realty app: %s", why);
     return true;
 }
 

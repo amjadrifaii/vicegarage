@@ -8,6 +8,14 @@
 
 namespace lots {
 
+// The game's way to make a number of a text's name (joaat).
+constexpr uint32_t textKey(const char* s) {
+    uint32_t h = 0;
+    for (; *s; s++) h += static_cast<uint8_t>(*s), h += h << 10, h ^= h >> 6;
+    h += h << 3, h ^= h >> 11;
+    return h + (h << 15);
+}
+
 struct Lot {
     uint32_t item, award, place;
     int home;          // goes on sale with this home
@@ -15,13 +23,19 @@ struct Lot {
     const Bay* bays;
     int count;
     uint32_t area;     // the map area its place names. The tower's is the game's own; the others are ours and on no map
+    const char* name;
+    uint32_t region;   // the game's text for the part of the map it is in, as the realty app shows it
 };
 template <int N> constexpr int countOf(const Bay (&)[N]) { return N; }
 inline constexpr Lot kAll[kLots] = {
-    {0x7647A512, 0x7647A5B2, 0x7647A5E2, 2, 7500, kHome2Bays, countOf(kHome2Bays), 0x7647A5D2},
-    {0x7647A513, 0x7647A5B3, 0x7647A5E3, 3, 85000, kHome3Bays, countOf(kHome3Bays), 0x7647A5D3},
-    {0x7647A514, 0x7647A5B4, 0x7647A5E4, 4, 350000, kHome4Bays, countOf(kHome4Bays), 0x7647A5D4},
-    {0x7647A500, 0x7647A5A0, 0x7647A5F0, 5, 1000000, kTowerBays, countOf(kTowerBays), 0x44379F32},
+    {0x7647A512, 0x7647A5B2, 0x7647A5E2, 2, 7500, kHome2Bays, countOf(kHome2Bays), 0x7647A5D2,
+     "Taco Bomb Lot", textKey("region_port_gellhorn_name")},
+    {0x7647A513, 0x7647A5B3, 0x7647A5E3, 3, 85000, kHome3Bays, countOf(kHome3Bays), 0x7647A5D3,
+     "Crescent Apartment Lot", textKey("region_bayside_name")},
+    {0x7647A514, 0x7647A5B4, 0x7647A5E4, 4, 350000, kHome4Bays, countOf(kHome4Bays), 0x7647A5D4,
+     "The Y Parking Lot", textKey("region_ocean_beach_name")},
+    {0x7647A500, 0x7647A5A0, 0x7647A5F0, 5, 1000000, kTowerBays, countOf(kTowerBays), 0x44379F32,
+     "Pegassi Tower", textKey("region_tequesta_retreat_name")},
 };
 constexpr int kTower = 3;
 

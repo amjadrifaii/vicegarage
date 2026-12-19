@@ -15,14 +15,14 @@ using lots::kLots;
 struct Table {
     const char* name;
     uint32_t global, rows, count, stride;
-    bool price;
+    bool price, texts;
     uint8_t* mine;
     const char* said;
     rules::Settled settled;
 };
-Table g_tables[] = {{"prices", 0xABB9AA8, 0x30, 0x38, 0x28, true, nullptr, nullptr, {}},
-                    {"price groups", 0xABB9AA8, 0x90, 0x98, 0x20, false, nullptr, nullptr, {}},
-                    {"texts", 0xABB75A0, 0x110, 0x118, 0x30, false, nullptr, nullptr, {}}};
+Table g_tables[] = {{"prices", 0xABB9AA8, 0x30, 0x38, 0x28, true, false, nullptr, nullptr, {}},
+                    {"price groups", 0xABB9AA8, 0x90, 0x98, 0x20, false, false, nullptr, nullptr, {}},
+                    {"texts", 0xABB75A0, 0x110, 0x118, 0x30, false, true, nullptr, nullptr, {}}};
 constexpr uint32_t kUnlocks = 0xA922F90;  // -> {u32 room, u32 count, rows}
 constexpr uint8_t kForSale = 0x0F, kSeen = 2 | 4;  // what the game's own garages have; unlocked and visible
 
@@ -47,6 +47,22 @@ bool ownCost(uint8_t* row, int lot) {
     at<void*>(row + 0x18) = e;
     g_dollars[lot] = &at<uint32_t>(e + 0x24);
     return true;
+}
+
+// A text row points at +0x10 to its three entries: {kind, +0x08 texts {list, count}}. One of them is the name.
+constexpr uint32_t kName = 0x1E32A1BB;
+bool ownName(uint8_t* row, int lot) {
+    uint8_t* e = at<uint16_t>(row + 0x18) == 3 ? memory(0x50) : nullptr;
+    if (!e) return false;
+    if (copy(e, at<void*>(row + 0x10), 3 * 0x18))
+        for (int i = 0; i < 3; i++)
+            if (uint8_t* x = e + i * 0x18; at<uint32_t>(x) == kName && at<uint16_t>(x + 0x10) == 1) {
+                at<uint32_t>(e + 0x48) = kAll[lot].place;
+                at<void*>(x + 8) = e + 0x48;
+                at<void*>(row + 0x10) = e;
+                return true;
+            }
+    return release(e), false;
 }
 
 // Null when our rows are in, otherwise why not.
@@ -81,6 +97,7 @@ const char* addTo(Table& t) {
         const rules::Swap keys[] = {{kLikeItem, kAll[lot].item}, {kLikePlace, kAll[lot].place}};
         rules::swapKeys(row, t.stride, keys, 2);
         if (t.price && !ownCost(row, lot)) why = "its prices are not as expected";
+        else if (t.texts && !ownName(row, lot)) why = "its texts are not as expected";
         else rules::insert(a, m++, t.stride, p.at, row);
     }
     if (why) return release(a), no(why);
