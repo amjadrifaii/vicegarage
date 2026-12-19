@@ -43,4 +43,9 @@ int nearLot(float x, float y, int before);
 // At the spaces of that lot themselves: within 15 m of one, and then until 25 m away.
 bool atSpaces(int lot, float x, float y, bool before);
 
+// Whether the game's own cars have to stay away from the space at that position: ours, and the handicap space between those of
+// home 3's lot, where no car of the player's goes either.
+inline constexpr Bay kHandicap{-406.159f, 1270.867f, 10.120f, 0};
+bool keptFree(float x, float y, float z);
+
 }  // namespace lots

@@ -483,16 +483,6 @@ SRWLOCK g_rowLock = SRWLOCK_INIT;
 OurRows g_ourRows[8];
 int g_nextRows = 0;
 
-bool isOurSpace(const uint8_t* space) {
-    float p[3];
-    memcpy(p, space + 0x0C, sizeof(p));
-    for (int lot = 0; lot < kTower; lot++)
-        for (int i = 0; i < kAll[lot].count; i++) {
-            const float x = p[0] - kAll[lot].bays[i].x, y = p[1] - kAll[lot].bays[i].y, z = p[2] - kAll[lot].bays[i].z;
-            if (x * x + y * y + z * z < 1) return true;
-        }
-    return false;
-}
 OurRows& rowsOf(uint8_t* park) {
     uint8_t* list = at<uint8_t*>(park);
     const float x = at<float>(park + 0x70), y = at<float>(park + 0x74);
@@ -505,7 +495,7 @@ OurRows& rowsOf(uint8_t* park) {
         if (!copy(&row, list + size_t(i) * 8, 8) || !copy(head, row, sizeof(head))) continue;
         for (int k = 0; k < at<uint16_t>(head + 0x10); k++) {
             if (!copy(space, at<uint8_t*>(head + 8) + size_t(k) * 0x1C, sizeof(space))) break;
-            if (!isOurSpace(space)) continue;
+            if (!lots::keptFree(at<float>(space + 0x0C), at<float>(space + 0x10), at<float>(space + 0x14))) continue;
             r.rows.push_back(row);
             r.marked.push_back(false);
             break;

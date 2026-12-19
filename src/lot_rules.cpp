@@ -32,6 +32,13 @@ int nearLot(float x, float y, int before) {
 
 bool atSpaces(int lot, float x, float y, bool before) { return toSpaces(lot, x, y) < (before ? 25 : 15); }
 
+bool keptFree(float x, float y, float z) {
+    const auto is = [&](const Bay& b) { return std::hypot(b.x - x, b.y - y, b.z - z) < 1; };
+    for (int lot = 0; lot < kTower; lot++)
+        if (std::any_of(kAll[lot].bays, kAll[lot].bays + kAll[lot].count, is)) return true;
+    return is(kHandicap);
+}
+
 bool onSale(int lot, int home) { return home >= lot + 2; }
 
 int chooseLot(const Order& order, const bool (&owned)[kLots], const int (&freeSpaces)[kLots]) {
