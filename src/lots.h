@@ -37,4 +37,10 @@ constexpr int byPlace(uint32_t place) {
     return -1;
 }
 
+// Which lot's cars should be out, for a player at x, y: within 80 m of one of its spaces, and then until 100 m away. before: the
+// answer so far. -1: none. Never the tower: the game has an area of its own there.
+int nearLot(float x, float y, int before);
+// At the spaces of that lot themselves: within 15 m of one, and then until 25 m away.
+bool atSpaces(int lot, float x, float y, bool before);
+
 }  // namespace lots

@@ -440,7 +440,8 @@ uint32_t hkTaken(void* list, void* a, uint8_t* car) {  // the car's spot is at +
 }
 
 // The game's scripts put the stored cars out when they hear that the player came into the garage's place. An area speaks for
-// one place only, and the tower's is taken: whatever is said for that place is said for our garage too.
+// one place only, and the tower's is taken: whatever is said for that place is said for our garage too. The other lots have no
+// area on the map, so the script says it for them (atLots).
 using Moved = void (*)(uint32_t place, uint32_t kind, uint32_t who, uint32_t area);
 Moved o_enter, o_leave;
 void tell(Moved f, uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
@@ -448,11 +449,15 @@ void tell(Moved f, uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
     if ((place != kTowerPlace && area != kZoneArea) || !ours(kPlaces)) return;
     if (place != kAll[kTower].place) f(kAll[kTower].place, kind, who, area);
 }
-constexpr uint32_t kNear = 0xE180731F, kInGarage = 0x216993EA;  // kinds of coming in: near the place (the stored cars are put out then), and into its garage
+// Kinds of coming in: near the place (the stored cars are put out then), onto the property, to its parking spots (a stored car that
+// is driven away from those becomes the car in use, and the one before is put away), and into its garage.
+constexpr uint32_t kNear = 0xE180731F, kOnProperty = 0xA7BCE98F, kAtSpots = 0xC604915F, kInGarage = 0x216993EA;
 constexpr uint32_t kGarageArea = 0x6622AA8C;  // the copied garage's inside, which our parking points still name
+std::atomic<uint32_t> g_who{0};      // the character played, as the game last said for any place. 0: it has not said yet
 std::atomic<uint32_t> g_visitor{0};  // the character near the tower, 0 for nobody. Not by its area: some bays lie outside it
 void hkEnter(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
     tell(o_enter, place, kind, who, area);
+    if (kind == kNear) g_who = who;
     if (place == kTowerPlace) g_visitor = who;
 }
 void hkLeave(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
@@ -463,10 +468,89 @@ void hkLeave(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
 // The game parks cars of its own in its car parks. Not in ours: those bays are for the player's cars.
 void (*o_fill)(uint8_t* carPark);
 std::vector<bays::Area> g_tower;
+// The other lots are a few rows of a larger car park, and only those stay empty. A row: +0x08 its single spaces (0x1C each, position
+// at +0x0C), +0x10 how many, +0x18 flags, +0x38 how full it gets, which the game has just worked out. That keeps out its empty cars;
+// with the flag for a row that is not in use, drivers don't come to park there either.
+constexpr uint16_t kNotInUse = 0x800;
+constexpr uint32_t kParkCount = 0xA951CCC, kParks = 0xA951CD0;
+struct OurRows {  // remembered per car park, as the game asks about 50 times a second
+    uint8_t *park = nullptr, *list = nullptr;
+    float x = 0, y = 0;
+    std::vector<uint8_t*> rows;
+    std::vector<bool> marked;  // by us
+};
+SRWLOCK g_rowLock = SRWLOCK_INIT;
+OurRows g_ourRows[8];
+int g_nextRows = 0;
+
+bool isOurSpace(const uint8_t* space) {
+    float p[3];
+    memcpy(p, space + 0x0C, sizeof(p));
+    for (int lot = 0; lot < kTower; lot++)
+        for (int i = 0; i < kAll[lot].count; i++) {
+            const float x = p[0] - kAll[lot].bays[i].x, y = p[1] - kAll[lot].bays[i].y, z = p[2] - kAll[lot].bays[i].z;
+            if (x * x + y * y + z * z < 1) return true;
+        }
+    return false;
+}
+OurRows& rowsOf(uint8_t* park) {
+    uint8_t* list = at<uint8_t*>(park);
+    const float x = at<float>(park + 0x70), y = at<float>(park + 0x74);
+    for (OurRows& r : g_ourRows)
+        if (r.park == park && r.list == list && r.x == x && r.y == y) return r;
+    OurRows& r = g_ourRows[g_nextRows++ % 8];
+    r = OurRows{park, list, x, y, {}, {}};
+    for (int i = 0, n = at<uint16_t>(park + 8); i < n; i++) {
+        uint8_t *row = nullptr, head[0x12], space[0x1C];
+        if (!copy(&row, list + size_t(i) * 8, 8) || !copy(head, row, sizeof(head))) continue;
+        for (int k = 0; k < at<uint16_t>(head + 0x10); k++) {
+            if (!copy(space, at<uint8_t*>(head + 8) + size_t(k) * 0x1C, sizeof(space))) break;
+            if (!isOurSpace(space)) continue;
+            r.rows.push_back(row);
+            r.marked.push_back(false);
+            break;
+        }
+    }
+    if (!r.rows.empty()) game::logf("%d rows of the car park at %.0f, %.0f are kept free for stored cars", static_cast<int>(r.rows.size()), x, y);
+    return r;
+}
+void keepFree(uint8_t* park) {
+    AcquireSRWLockExclusive(&g_rowLock);
+    OurRows& r = rowsOf(park);
+    for (size_t i = 0; i < r.rows.size(); i++) {
+        uint16_t flags = 0;
+        const float none = 0;
+        if (!copy(r.rows[i] + 0x38, &none, 4) || !copy(&flags, r.rows[i] + 0x18, 2) || (flags & kNotInUse)) continue;
+        flags |= kNotInUse;
+        r.marked[i] = copy(r.rows[i] + 0x18, &flags, 2);
+    }
+    ReleaseSRWLockExclusive(&g_rowLock);
+}
+// The mark stays in the game's memory, so it has to come out again. Only in car parks the game still has.
+void giveRowsBack() {
+    AcquireSRWLockExclusive(&g_rowLock);
+    uint8_t *parks = nullptr, *park = nullptr;
+    uint32_t n = 0;
+    if (copy(&parks, g_base + kParks, 8) && copy(&n, g_base + kParkCount, 4) && parks)
+        for (uint32_t i = 0; i < n && copy(&park, parks + size_t(i) * 8, 8); i++)
+            for (OurRows& r : g_ourRows) {
+                uint8_t* list = nullptr;
+                if (!park || r.park != park || !copy(&list, park, 8) || list != r.list) continue;
+                for (size_t k = 0; k < r.rows.size(); k++) {
+                    uint16_t flags = 0;
+                    if (!r.marked[k] || !copy(&flags, r.rows[k] + 0x18, 2)) continue;
+                    flags &= static_cast<uint16_t>(~kNotInUse);
+                    copy(r.rows[k] + 0x18, &flags, 2);
+                }
+            }
+    ReleaseSRWLockExclusive(&g_rowLock);
+}
 void hkFill(uint8_t* carPark) {  // +0x70 its middle, +0x10C how full it should be instead of what its kind says
     const float* middle = reinterpret_cast<const float*>(carPark + 0x70);
-    if (bays::inside(g_tower, {middle[0], middle[1], middle[2]})) at<float>(carPark + 0x10C) = 0;
+    const bool tower = bays::inside(g_tower, {middle[0], middle[1], middle[2]});
+    if (tower) at<float>(carPark + 0x10C) = 0;
     o_fill(carPark);
+    if (!tower && lots::nearLot(middle[0], middle[1], -1) >= 0) keepFree(carPark);
 }
 
 bool untouched(const Hook& h) {
@@ -531,6 +615,7 @@ DWORD WINAPI keepRows(void* module) {
             Sleep(5);
         }
         g_ready = false;
+        giveRowsBack();
         takePlacesOut();  // VISE takes our hooks out itself, and keeps the module loaded
     }
     FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
@@ -624,19 +709,60 @@ bool inFrozenCar() {
     const uint64_t car = call(0xE5D157829F6B52FEull, {player, half, 0}, &carHalf);      // GET_VEHICLE_PED_IS_USING
     return (car || carHalf) && (call(0xA848BFF0F7C2B682ull, {car, carHalf}) & 0xFF) != 0;  // _IS_ENTITY_FROZEN
 }
-void letCarsGo() {
+void letCarsGo(uint32_t place, uint32_t who) {
     static ULONGLONG next = 0;
-    const uint32_t who = g_visitor;
     if (!who || GetTickCount64() < next) return;
     next = GetTickCount64() + 100;
     if (!ours(kPlaces) || !inFrozenCar()) return;
-    o_enter(kAll[kTower].place, kInGarage, who, kGarageArea);
+    o_enter(place, kInGarage, who, kGarageArea);
     bool frozen = true;
     for (const ULONGLONG end = GetTickCount64() + 2000; frozen && GetTickCount64() < end; frozen = inFrozenCar()) host::wait(0);
-    o_leave(kAll[kTower].place, kInGarage, who, kGarageArea);
+    o_leave(place, kInGarage, who, kGarageArea);
     game::logf(frozen ? "the game did not let the stored car go" : "the stored cars can be driven");
     if (frozen) next = GetTickCount64() + 5000;
 }
+
+// The lots without an area on the map: says to the game what it says by itself at the tower, when the player comes and goes.
+class AtLots {
+public:
+    void saveLoaded() { lot_ = -1, spots_ = false; }
+    void look(ULONGLONG now) {
+        if (now < next_ || !ours(kPlaces)) return;
+        next_ = now + 250;
+        uint64_t half = 0, z = 0;
+        const uint64_t player = call(0x6471F11FF69D8A77ull, {}, &half);              // PLAYER_PED_ID
+        const uint64_t xy = call(0x6C660BB25792A0F9ull, {player, half, 0}, &z);  // GET_ENTITY_COORDS
+        float p[2];
+        memcpy(p, &xy, sizeof(p));
+        if (p[0] == 0 && p[1] == 0) return;
+        int lot = lots::nearLot(p[0], p[1], lot_);
+        if (lot >= 0 && !g_owned[lot]) lot = -1;
+        if (lot != lot_) {
+            if (lot_ >= 0) {
+                if (spots_) say(o_leave, kAtSpots);
+                say(o_leave, kOnProperty);
+                say(o_leave, kNear);
+                lot_ = -1, spots_ = false;
+            }
+            if (lot < 0 || !g_who) return;  // who is played comes from the game: it says so at any place of its own
+            lot_ = lot, who_ = g_who;
+            say(o_enter, kNear);
+            say(o_enter, kOnProperty);
+        }
+        if (lot_ < 0) return;
+        if (const bool spots = lots::atSpaces(lot_, p[0], p[1], spots_); spots != spots_) spots_ = spots, say(spots ? o_enter : o_leave, kAtSpots);
+    }
+    void letGo() const {
+        if (lot_ >= 0) letCarsGo(kAll[lot_].place, who_);
+        else letCarsGo(kAll[kTower].place, g_visitor);
+    }
+private:
+    void say(Moved f, uint32_t kind) const { f(kAll[lot_].place, kind, who_, kAll[lot_].area); }
+    int lot_ = -1;
+    bool spots_ = false;
+    uint32_t who_ = 0;
+    ULONGLONG next_ = 0;
+};
 
 // The game's property list: which of our lots it knows, and which homes the player has. The story takes a home away again.
 constexpr uint32_t kHomes[6] = {0, 0, 0x2BFC1C7D, 0x3BBF01DD, 0x5C9C70E7, 0x01C675FB};
@@ -682,6 +808,7 @@ void script() {
     if (g_cars) game::logf("%d spots; %d kinds of cars fit in them", rules::kSpots, g_cars);
     if (!ours(kPlaces)) add(kPlaces);  // a hot reload mid-game: the older copy took ours out
     lots::HomeGate gate;
+    AtLots at;
     int loads = g_loads, had = -1, homeWas = 0;
     ULONGLONG look = 0;
     for (;; host::wait(0)) {
@@ -690,9 +817,11 @@ void script() {
             had = -1, homeWas = 0;
             for (auto& o : g_owned) o = false;
             gate.saveLoaded();
+            at.saveLoaded();
         }
-        letCarsGo();
         const ULONGLONG now = GetTickCount64();
+        at.look(now);
+        at.letGo();
         if (now < look) continue;
         look = now + 500;
         uint64_t half = 0;  // a handle is two values
