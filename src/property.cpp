@@ -363,7 +363,7 @@ std::atomic<bool> g_owned[kLots];  // the script keeps these up to date
 lots::Order g_order = lots::kHighestFirst;
 thread_local int t_from = -1;       // the lot the ordered car comes from, during the search for a spot
 thread_local int t_to = -1;         // and where that search sends the other one
-#ifdef VG_TEST_FULL  // for testing only: a bit per lot that counts as full
+#ifdef VG_TEST_FULL  // for testing only: a bit per lot that counts as full, also when the ordered car leaves a space there
 constexpr int kTestFull = VG_TEST_FULL;
 #else
 constexpr int kTestFull = 0;
@@ -384,7 +384,7 @@ int whereTo(uint32_t a, uint32_t b, const Each& like) {
     bool owned[kLots];
     int room[kLots];
     for (int i = 0; i < kLots; i++) owned[i] = g_owned[i], room[i] = owned[i] && i != t_from && hasRoom(i, a, b, like);
-    return t_from < 0 ? lots::chooseLot(g_order, owned, room) : lots::putAway(g_order, owned, room, t_from);
+    return t_from < 0 || (kTestFull >> t_from & 1) ? lots::chooseLot(g_order, owned, room) : lots::putAway(g_order, owned, room, t_from);
 }
 
 void hkSpots(uint32_t id, uint32_t a, uint32_t b, void* each) {
