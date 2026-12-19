@@ -26,13 +26,13 @@ uint64_t two(float x, float y) {
 }
 bool exists(int32_t id) { return id && (host::native(0xBF7F4C4E327D05E8ull, {static_cast<uint32_t>(id)}) & 0xFF); }  // DOES_BLIP_EXIST
 
-// What the realty app asks for "Set destination" and "View on map": a place's icon, its position, and which place an icon is of.
-// The game looks these up among its own places only.
+// What the realty app asks for "Set destination" and "View on map": a place's icon, and its position.
+// The game looks these up among its own places only. Never answer its other question, which place an icon is of (0x2F6A7C0):
+// the code that makes the route then looks that place up in the game's own table without a check, and the game crashes.
 struct Hook { uint32_t at, len; uint64_t sum; };
-constexpr Hook kIconOf{0x3CE31F0, 14, 0x5A8443D29068FD4Eull}, kPositionOf{0x2F6A0D0, 15, 0x5CB4BEEB2A6B5657ull}, kPlaceOf{0x2F6A7C0, 16, 0xFBCC2E99239AE43Full};
+constexpr Hook kIconOf{0x3CE31F0, 14, 0x5A8443D29068FD4Eull}, kPositionOf{0x2F6A0D0, 15, 0x5CB4BEEB2A6B5657ull};
 int32_t (*o_iconOf)(uint32_t place, int32_t which);
 float* (*o_positionOf)(float* out, uint32_t place, uint64_t, uint64_t);
-void* (*o_placeOf)(uint32_t* out, int32_t icon, uint32_t* which, uint64_t);
 
 int32_t hkIconOf(uint32_t place, int32_t which) {
     const int lot = lots::byPlace(place);
@@ -46,24 +46,16 @@ float* hkPositionOf(float* out, uint32_t place, uint64_t a, uint64_t b) {
     out[0] = at.x, out[1] = at.y, out[2] = at.z, out[3] = at.x;  // the game has x there once more
     return r;
 }
-void* hkPlaceOf(uint32_t* out, int32_t icon, uint32_t* which, uint64_t inner) {
-    void* r = o_placeOf(out, icon, which, inner);
-    if (icon > 0 && !*out)
-        for (int i = 0; i < lots::kLots; i++)
-            if (g_made[i].id == icon) *out = lots::kAll[i].place, *which = 0;
-    return r;
-}
 
 }  // namespace
 
 const char* answer(uint8_t* gameBase) {
-    for (const Hook& h : {kIconOf, kPositionOf, kPlaceOf}) {
+    for (const Hook& h : {kIconOf, kPositionOf}) {
         uint8_t code[16];
         if (!rows::copy(code, gameBase + h.at, h.len) || rules::checksum(code, h.len) != h.sum) return "another mod uses the same game code";
     }
     const char* why = host::hook(kIconOf.at, reinterpret_cast<void*>(&hkIconOf), reinterpret_cast<void**>(&o_iconOf));
-    if (!why) why = host::hook(kPositionOf.at, reinterpret_cast<void*>(&hkPositionOf), reinterpret_cast<void**>(&o_positionOf));
-    return why ? why : host::hook(kPlaceOf.at, reinterpret_cast<void*>(&hkPlaceOf), reinterpret_cast<void**>(&o_placeOf));
+    return why ? why : host::hook(kPositionOf.at, reinterpret_cast<void*>(&hkPositionOf), reinterpret_cast<void**>(&o_positionOf));
 }
 
 void keep(int lot, lots::Icon icon) {
