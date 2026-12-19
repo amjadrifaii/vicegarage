@@ -36,7 +36,7 @@ float* (*o_positionOf)(float* out, uint32_t place, uint64_t, uint64_t);
 
 int32_t hkIconOf(uint32_t place, int32_t which) {
     const int lot = lots::byPlace(place);
-    return lot < 0 ? o_iconOf(place, which) : which ? 0 : g_made[lot].id.load();
+    return lot < 0 ? o_iconOf(place, which) : which > 0 ? 0 : g_made[lot].id.load();  // -1: whichever it has
 }
 float* hkPositionOf(float* out, uint32_t place, uint64_t a, uint64_t b) {
     float* r = o_positionOf(out, place, a, b);
@@ -47,12 +47,70 @@ float* hkPositionOf(float* out, uint32_t place, uint64_t a, uint64_t b) {
     return r;
 }
 
+// "View on map": the map goes to a place only when it finds it among the places of its groups. This is the group with the
+// game's garages; ours are put behind them, in a copy of the list.
+constexpr uint32_t kGarages = 0xD5DA9DC6;
+struct Entry { uint32_t place, set; uint64_t unused; float x, y, z, x2; };
+struct Entries { const Entry* first; uint32_t count, size; };
+static_assert(sizeof(Entry) == 0x20 && sizeof(Entries) == 0x10);
+constexpr Hook kEntries{0x3E94A10, 14, 0x6DD41EF8E6A64A84ull};
+Entries* (*o_entries)(Entries* out, uint32_t group, uint8_t* found);
+Entries* hkEntries(Entries* out, uint32_t group, uint8_t* found) {  // only the game's scripts ask this
+    Entries* r = o_entries(out, group, found);
+    constexpr uint32_t kRoom = 64;
+    static Entry all[kRoom];
+    if (group != kGarages || !out->first || out->size != sizeof(Entry) || out->count > kRoom - lots::kLots) return r;
+    if (!rows::copy(all, out->first, out->count * sizeof(Entry))) return r;
+    uint32_t n = out->count;
+    for (int i = 0; i < lots::kLots; i++) {
+        const lots::Lot& l = lots::kAll[i];
+        if (g_made[i].id) all[n++] = {l.place, 1, 0, l.at.x, l.at.y, l.at.z, l.at.x};
+    }
+    out->first = all, out->count = n;
+    return r;
+}
+
+// What the map asks about each of those places. The game has no such records for ours, and every garage of its own gives the
+// same answers, so for ours it is asked about one of those. All of these only read.
+constexpr uint32_t kGameGarage = 0x0F5C8469;
+struct Call { uint64_t* args; uint64_t* ret; int32_t argc, retc; };
+using Native = void (*)(Call*);
+constexpr Hook kAbout[] = {{0x3CD2080, 16, 0x27A4359B9BD3264ull},    // the type of a place
+                           {0x3CD1190, 16, 0x53B60073D4E4836Full},   // its state
+                           {0x4509C50, 16, 0x5396FA73D4C9C8AEull},   // how it is shown
+                           {0x3CD3380, 16, 0x53B21A73D4E0C6C6ull},   // its special type
+                           {0x4509BF0, 16, 0x53A7F873D4D8387Bull}};  // its category
+constexpr int kAbouts = sizeof(kAbout) / sizeof(kAbout[0]);
+Native o_about[kAbouts];
+template <int I> void hkAbout(Call* c) {
+    if (c->argc < 1 || c->argc > 4 || lots::byPlace(static_cast<uint32_t>(c->args[0])) < 0) return o_about[I](c);
+    uint64_t args[4] = {};
+    memcpy(args, c->args, c->argc * sizeof(args[0]));
+    args[0] = kGameGarage;
+    Call ours{args, c->ret, c->argc, c->retc};
+    o_about[I](&ours);
+}
+constexpr Native kOurs[kAbouts] = {&hkAbout<0>, &hkAbout<1>, &hkAbout<2>, &hkAbout<3>, &hkAbout<4>};
+
+bool untouched(uint8_t* gameBase, const Hook& h) {
+    uint8_t code[16];
+    return rows::copy(code, gameBase + h.at, h.len) && rules::checksum(code, h.len) == h.sum;
+}
+
 }  // namespace
+
+const char* onMap(uint8_t* gameBase) {
+    bool clean = untouched(gameBase, kEntries);
+    for (const Hook& h : kAbout) clean &= untouched(gameBase, h);
+    if (!clean) return "another mod uses the same game code";
+    for (int i = 0; i < kAbouts; i++)
+        if (const char* why = host::hook(kAbout[i].at, reinterpret_cast<void*>(kOurs[i]), reinterpret_cast<void**>(&o_about[i]))) return why;
+    return host::hook(kEntries.at, reinterpret_cast<void*>(&hkEntries), reinterpret_cast<void**>(&o_entries));  // last: ours are in only when the rest is
+}
 
 const char* answer(uint8_t* gameBase) {
     for (const Hook& h : {kIconOf, kPositionOf}) {
-        uint8_t code[16];
-        if (!rows::copy(code, gameBase + h.at, h.len) || rules::checksum(code, h.len) != h.sum) return "another mod uses the same game code";
+        if (!untouched(gameBase, h)) return "another mod uses the same game code";
     }
     const char* why = host::hook(kIconOf.at, reinterpret_cast<void*>(&hkIconOf), reinterpret_cast<void**>(&o_iconOf));
     return why ? why : host::hook(kPositionOf.at, reinterpret_cast<void*>(&hkPositionOf), reinterpret_cast<void**>(&o_positionOf));

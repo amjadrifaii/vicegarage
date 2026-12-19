@@ -607,6 +607,7 @@ bool hook() {
         }
     if (const char* why = names::add(g_base)) game::logf("the lots have no names in the realty app: %s", why);
     if (const char* why = icons::answer(g_base)) game::logf("the app's buttons don't work for the lots: %s", why);
+    else if (const char* no = icons::onMap(g_base)) game::logf("the map can't go to the lots: %s", no);
     return true;
 }
 
