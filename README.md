@@ -2,20 +2,50 @@
 
 <p align="center"><img src="images/banner.jpg" width="640" alt="Vice Garage: classic sports cars lined up in the car park of Pegassi Tower"></p>
 
-A GTA VI **story mode** mod that turns the car park of Pegassi Tower into your own garage, inside the game's own
-garage system. Part of the [ViceGarage suite](#part-of-the-vicegarage-suite) of plugins.
+A GTA VI **story mode** mod that adds four parking lots you can buy for your cars, inside the game's own garage
+system. Part of the [ViceGarage suite](#part-of-the-vicegarage-suite) of plugins.
 
-- **118 parking spots** over five floors, in a real place you can visit. It's free, and both characters share it.
-- Its spots count when you register a car, just like any other garage.
+- **Buy them in the realty app** on your phone, like the game's own garages. Each one goes on sale as you get further in the story.
+- They are real places you can visit, and your cars stand there. Both characters share them.
+- Their spaces count when you register a car, just like any other garage.
 - Cars you keep there are saved by the game and can be ordered from the game's own car delivery app.
 
-There are no menus, hotkeys or settings. You use the game as you normally would.
+## The lots
+
+| Lot | Where | Spaces | Price | On sale from |
+|---|---|---|---|---|
+| Taco Bomb Lot | Port Gellhorn | 9 | $7,500 | your 2nd home |
+| Crescent Apartment Lot | Bayside | 11 | $85,000 | your 3rd home |
+| The Y Parking Lot | Ocean Beach | 34 | $350,000 | your 4th home |
+| Pegassi Tower | Tequesta Retreat | 118, over five floors | $1,000,000 | your 5th home |
+
+A lot stays on sale, and stays yours, after the story moves you to another home. **Already have the Pegassi Tower garage from an
+earlier version? You keep it**, and it shows as owned in the app.
+
+<p align="center"><img src="images/lots.jpg" width="640" alt="The four lots with cars in them"></p>
+
+## In the realty app
+
+Pick a lot to set it as your destination or to see it on the map. On a lot you own there is also **Set Priority**: that lot gets
+your cars first, and its picture has a star. Until you choose one yourself, the most expensive lot you own comes first.
+
+<p align="center"><img src="images/realty-app.jpg" width="640" alt="The realty app with a lot for sale, a lot with the star, and Set Priority"></p>
+
+## In the pause menu
+
+The pause menu has a **ViceGarage** page:
+
+- The price of each lot, from $0 to $10,000,000.
+- Select a lot to get it for free, if you don't want to pay.
+- Which way your cars are parked: nose out or nose in.
+
+<p align="center"><img src="images/menu.jpg" width="640" alt="The ViceGarage page in the pause menu"></p>
 
 <p align="center"><img src="images/stored-vehicles.jpg" width="480" alt="The game's register screen: 3/121 stored vehicles"><br>The count when you register a car, with the 118 new spots in it.</p>
 
-## Where it is
+## The way into Pegassi Tower
 
-Pegassi Tower, at the pin. The way in is marked PARKING at the foot of the tower.
+It's at the pin. The way in is marked PARKING at the foot of the tower.
 
 <p align="center"><img src="images/map.jpg" width="480" alt="The game's map with a pin at Pegassi Tower"></p>
 
@@ -24,12 +54,12 @@ Pegassi Tower, at the pin. The way in is marked PARKING at the foot of the tower
 ViceGarage is one of a set of plugins that overhaul how the game keeps your cars. Each one works on its own, and they work
 together. More are on the way.
 
-- ViceGarage (this one): turns the car park of Pegassi Tower into a garage of your own, with 118 spots.
+- ViceGarage (this one): four parking lots to buy for your cars, with 172 spaces in all.
 - [ViceGaragePics](https://github.com/vicegarage/ViceGaragePics): a picture of each of your cars in the car delivery app.
 
 ## Requires VISE
 
-**This mod does not run without [VISE](https://github.com/letilav0/VISE), version 0.5.2 or later.** VISE is a separate, free
+**This mod does not run without [VISE](https://github.com/letilav0/VISE), version 0.8.0 or later.** VISE is a separate, free
 project that loads mods into the game. Download it from the [VISE releases page](https://github.com/letilav0/VISE/releases)
 and install it first.
 
@@ -37,21 +67,22 @@ Versions of this mod up to 0.1.1 were made for ViceHook. From 0.2.0 on it is a V
 
 Offline story mode only. This repo contains no game files.
 
-The garage, your cars and their bays are all kept in the game's own save. The mod writes no files, so a backup of your saves
-is all you need.
+The lots you own, your cars and their spaces are all kept in the game's own save, so a backup of your saves is all you need. Prices,
+the priority and the way cars are parked are the same for all your saves. They are in `ViceGarage.ini`, next to the mod.
 
 ## Before you install
 
 > **Early work in progress. Back up your saves first.**
 
-- **Removing the mod loses the cars parked in this garage.** The save still loads without it, but the garage and the cars in it
+- **Removing the mod loses the cars parked in its lots.** The save still loads without it, but the lots and the cars in them
   are missing. Put the mod back before anything is saved and they return. Once the game has saved or autosaved without it, they are
-  gone for good. Before you remove it, back up your saves and make sure no car you want to keep is parked here.
-- The game's own garages hold 20 cars at most. This one has 118 slots, which the mod adds to the game's data while it runs.
-- This garage fills before your others, even when another one is closer. When you register a car, or order one that's kept in
-  another garage, the car you had goes to the first free bay here, from the bottom floor up. When you order a car that's kept
-  here, the one you had takes its bay. The game's delivery app doesn't say where each car is parked.
-- The game's own random parked cars stay out of this car park. The streets around it keep theirs.
+  gone for good. Before you remove it, back up your saves and make sure no car you want to keep is parked in one of them.
+- The game's own garages hold 20 cars at most. Pegassi Tower has 118 slots, which the mod adds to the game's data while it runs.
+- Your lots fill before the game's own garages, even when one of those is closer, and the lot with the star comes first. When you
+  register a car, or order one that's kept somewhere else, the car you had goes to the first free space there. When you order
+  a car that's kept in a lot, the one you had takes its space. The game's delivery app doesn't say where each car is parked.
+- Your cars are put out as you arrive at a lot from a distance, as in the game's own garages.
+- The game's own random parked cars stay out of the spaces of a lot you own. Before you buy it, they park there as always.
 - It works together with mods that add items to the game, such as Wardrobe Studio (from 0.2.2 on).
 - It only works with game build 1.0.2.1. On any other build it stays off.
 
@@ -62,7 +93,7 @@ is all you need.
 2. Download the zip from this repo's [Releases](https://github.com/vicegarage/vicegarage/releases) page and copy
    `ViceGarage.asi` into that `plugins` folder. You can also build it yourself (below).
 3. If you had ViceGarage 0.1.1 in a ViceHook mods folder, delete that copy. Your garage and the cars in it carry over.
-4. Start the game and load your story save. After about 10 seconds a message says you have a new garage.
+4. Start the game and load your story save. The lots are in the realty app on your phone once you have reached their home.
 
 If nothing happens, look for the lines that start with `ViceGarage:` in `vise.log`, next to `vise_core.dll`.
 
