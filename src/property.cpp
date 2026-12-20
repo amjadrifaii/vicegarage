@@ -17,6 +17,8 @@
 #include "icons.h"
 #include "lots.h"
 #include "names.h"
+#include "family.h"
+#include "menu.h"
 #include "pictures.h"
 #include "property_rules.h"
 #include "realty.h"
@@ -645,7 +647,10 @@ DWORD WINAPI keepRows(void* module) {
             bool all = true;
             for (int i = 0; i < kPlaces; i++)
                 if (!ours(i) && !add(i)) all = false;
-            if (all) listing::add(g_base);
+            if (all && listing::add(g_base)) {
+                const lots::Settings s = settings::now();
+                for (int g = 0; g < kLots; g++) listing::setPrice(g, s.dollars[g]);
+            }
             g_ready = all;
             const ULONGLONG now = GetTickCount64();
             if (all) waiting = now, told = 0;
@@ -856,7 +861,7 @@ bool owned(int lot) { return ownsLot(lot); }
 bool give(int lot) { return ownsLot(lot) || giveLot(lot); }
 
 void script() {
-    while (!g_ready || !g_hooked) host::wait(0);
+    while (!g_ready || !g_hooked) family::keep(), host::wait(0);
     if (g_cars) game::logf("%d spots; %d kinds of cars fit in them", rules::kSpots, g_cars);
     if (!ours(kPlaces)) add(kPlaces);  // a hot reload mid-game: the older copy took ours out
     lots::HomeGate gate;
@@ -865,11 +870,13 @@ void script() {
     ULONGLONG look = 0;
     int numbered[kLots] = {-1, -1, -1, -1};  // the priority now on each lot's picture
     for (;; host::wait(0)) {
+        family::keep();
         if (loads != g_loads) {
             loads = g_loads;
             had = -1, homeWas = 0;
             for (auto& o : g_owned) o = false;
             for (auto& k : g_keep) k = true;
+            menu::forget();
             look = 0;  // and which are owned now, at once
             gate.saveLoaded();
             at.saveLoaded();
@@ -897,7 +904,16 @@ void script() {
         for (int g = 0; g < kLots; g++) {
             g_keep[g] = !playing || g_owned[g];
         }
+        for (int g = 0; g < kLots; g++)
+            menu::set(g, !playing || !home ? menu::State::unknown : g_owned[g] ? menu::State::owned : lots::onSale(g, home) ? menu::State::forSale : menu::State::notYet);
         if (!playing) continue;
+        for (int g = 0; g < kLots; g++)
+            if (menu::wanted(g)) {  // for free, from the menu
+                if (!g_owned[g]) giveLot(g);
+                menu::done(g);
+                look = 0;
+                break;
+            }
         if (const int has = ownedCount(); has != had) {
             had = has;
             game::logf("%d of %d lots owned, %d known to the game", has, kLots, l.known);
@@ -918,9 +934,9 @@ void script() {
             }
         for (int g = 0; g < kLots; g++) icons::keep(g, home ? lots::iconFor(g_owned[g], lots::onSale(g, home)) : lots::iconFor(g_owned[g], false));
         for (int g = 0; g < kLots; g++)
-            if (lots::onSale(g, home) && listing::unlocked(g) == 0) {
+            if ((lots::onSale(g, home) || g_owned[g]) && listing::unlocked(g) == 0) {  // one got for free is in the app too
                 listing::unlock(g);
-                game::logf("the lot by home %d is now for sale: %s", kAll[g].home, listing::unlocked(g) == 1 ? "yes" : "NO");
+                game::logf("the lot by home %d is now in the app: %s", kAll[g].home, listing::unlocked(g) == 1 ? "yes" : "NO");
             }
     }
 }

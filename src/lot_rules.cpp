@@ -100,3 +100,13 @@ int putAway(const Order& order, const bool (&owned)[kLots], const int (&freeSpac
 }
 
 }  // namespace lots
+
+namespace lots {
+uint32_t otherPrice(uint32_t dollars, int way) {
+    const uint32_t from = way < 0 && dollars ? dollars - 1 : dollars;  // down from a border: the steps below it
+    const uint32_t step = from < 20000 ? 500 : from < 200000 ? 5000 : from < 2000000 ? 50000 : 500000;
+    if (way < 0) return dollars ? from / step * step : 0;
+    const uint32_t up = (dollars / step + 1) * step;
+    return up < kMostDollars ? up : kMostDollars;
+}
+}  // namespace lots

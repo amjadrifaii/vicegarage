@@ -7,7 +7,6 @@
 
 namespace lots {
 
-constexpr uint32_t kMostDollars = 10000000;
 struct Settings {
     Order order;
     uint32_t dollars[kLots];

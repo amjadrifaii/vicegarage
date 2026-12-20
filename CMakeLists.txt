@@ -17,6 +17,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_library(ViceGarage SHARED
   src/main.cpp src/entry.cpp src/host.cpp
   src/property.cpp src/property_rules.cpp src/listing.cpp src/names.cpp src/icons.cpp src/realty.cpp src/pictures.cpp src/pictures.rc src/paint.cpp src/settings.cpp src/lot_rules.cpp
+  src/menu.cpp src/family.cpp src/family_page.cpp
   src/bays.cpp)
 target_include_directories(ViceGarage PRIVATE
   src

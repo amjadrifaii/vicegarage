@@ -34,6 +34,10 @@ Order bought(const Order&, const bool (&owned)[kLots], int lot);
 // 1 gets cars first. 0: not owned.
 int rankOf(const Order&, const bool (&owned)[kLots], int lot);
 
+constexpr uint32_t kMostDollars = 10000000;
+// The next price up (way 1) or down (-1) in the menu: round numbers, in bigger steps the higher it is.
+uint32_t otherPrice(uint32_t dollars, int way);
+
 // The first owned lot in the order with room. -1: none, so the car goes to a garage of the game's own.
 int chooseLot(const Order&, const bool (&owned)[kLots], const int (&freeSpaces)[kLots]);
 // Where the car in use goes when another is ordered from a lot. That same lot: the two change places.

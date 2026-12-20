@@ -137,6 +137,7 @@ bool add(uint8_t* gameBase) {
 
 bool setPrice(int lot, uint32_t dollars) {
     if (!g_dollars[lot]) return false;
+    if (*g_dollars[lot] == dollars) return true;
     InterlockedExchange(reinterpret_cast<volatile LONG*>(g_dollars[lot]), static_cast<LONG>(dollars));
     return true;
 }
