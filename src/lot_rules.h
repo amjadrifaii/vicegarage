@@ -27,6 +27,12 @@ constexpr Icon iconFor(bool owned, bool onSale) { return owned ? Icon::owned : o
 // Which lot gets cars first.
 struct Order { int lot[kLots]; };
 constexpr Order kHighestFirst{{3, 2, 1, 0}};
+// The player chose that lot: it is number 1 from now on, and the others keep their order behind it.
+Order first(const Order&, int lot);
+// The player has just got that lot: number 1 when it is the highest of those owned, otherwise behind all higher ones.
+Order bought(const Order&, const bool (&owned)[kLots], int lot);
+// 1 gets cars first. 0: not owned.
+int rankOf(const Order&, const bool (&owned)[kLots], int lot);
 
 // The first owned lot in the order with room. -1: none, so the car goes to a garage of the game's own.
 int chooseLot(const Order&, const bool (&owned)[kLots], const int (&freeSpaces)[kLots]);

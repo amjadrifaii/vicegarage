@@ -57,6 +57,36 @@ bool mayHoldSpaces(float x, float y) {
 
 bool onSale(int lot, int home) { return home >= lot + 2; }
 
+static Order putAt(const Order& order, int lot, int where) {  // where: how many of the others come before it
+    Order o{};
+    int n = 0;
+    for (int other : order.lot) {
+        if (other == lot) continue;
+        if (n == where) o.lot[n++] = lot;
+        o.lot[n++] = other;
+    }
+    if (n < kLots) o.lot[n] = lot;
+    return o;
+}
+Order first(const Order& order, int lot) { return putAt(order, lot, 0); }
+Order bought(const Order& order, const bool (&owned)[kLots], int lot) {
+    int where = 0, n = 0;
+    for (int other : order.lot) {
+        if (other == lot) continue;
+        n++;
+        if (other > lot && owned[other]) where = n;
+    }
+    return putAt(order, lot, where);
+}
+int rankOf(const Order& order, const bool (&owned)[kLots], int lot) {
+    int n = 0;
+    for (int other : order.lot) {
+        n += owned[other];
+        if (other == lot) return owned[lot] ? n : 0;
+    }
+    return 0;
+}
+
 int chooseLot(const Order& order, const bool (&owned)[kLots], const int (&freeSpaces)[kLots]) {
     for (int lot : order.lot)
         if (owned[lot] && freeSpaces[lot] > 0) return lot;

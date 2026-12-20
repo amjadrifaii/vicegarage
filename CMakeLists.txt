@@ -16,7 +16,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # calls, which external/vise/include/vise.h describes. Nothing of VISE is linked in.
 add_library(ViceGarage SHARED
   src/main.cpp src/entry.cpp src/host.cpp
-  src/property.cpp src/property_rules.cpp src/listing.cpp src/names.cpp src/icons.cpp src/lot_rules.cpp
+  src/property.cpp src/property_rules.cpp src/listing.cpp src/names.cpp src/icons.cpp src/realty.cpp src/settings.cpp src/lot_rules.cpp
   src/bays.cpp)
 target_include_directories(ViceGarage PRIVATE
   src

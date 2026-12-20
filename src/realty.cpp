@@ -1,0 +1,113 @@
+#include "realty.h"
+
+#include <atomic>
+
+#include "game.h"
+#include "host.h"
+#include "lots.h"
+#include "property_rules.h"
+#include "rows.h"
+
+// How it works: the app keeps a record of each property in its list. For one that isn't the player's own it shows a "Buy" line above the
+// other two. An owned lot of ours gets that line too, with words of its own (names.cpp): when the app tells its screen whether the line is
+// shown, the answer becomes yes. A press on it sets the order, and the app hears only that the line has the focus: the lines
+// stay open, as after "Set destination". Buying an owned lot is never passed on to the game, whatever the app asks.
+namespace realty {
+namespace {
+
+struct Call { uint64_t* args; uint64_t* ret; int32_t argc, retc; };
+using Native = void (*)(Call*);
+struct Hook { uint32_t at, len; uint64_t sum; };
+constexpr Hook kField{0x1517F10, 16, 0x139B8EB661D30F6Cull}, kBuy{0x3E899A0, 16, 0xECF848C6571A3816ull}, kMessage{0x44D1130, 16, 0x3905B7E12BB2C9A8ull};
+Native o_buy;
+void (*o_field)(uint8_t* field);
+bool (*o_message)(uint32_t channel, uint32_t* out);
+
+constexpr uint32_t kRecord = 0xFC99FFB8;  // what a record of the app's list starts with
+constexpr uint32_t kPlace = 0x18, kRecordSize = 0x80;
+constexpr uint32_t kList = 0x38, kLinesOpen = 0x60, kBuyShown = 0x61;  // of the app itself
+constexpr uint32_t kRoom = 64;
+constexpr uint32_t kSelected = 0xB841988C, kProperties = 0x45021B6F, kBuyLine = 0x7AD19407, kFocus = 0x984750E7;  // a message of the phone's screen: what happened, which one, in which list
+
+bool (*g_isOwned)(int);
+void (*g_first)(int);
+std::atomic<uint8_t*> g_app{nullptr};  // what the app keeps its state in, while g_open says a lot
+std::atomic<int> g_pick{-1};      // the number of the property the player selected last
+std::atomic<int> g_open{-1};      // the owned lot whose lines are open
+
+// The place of that number in the app's list, 0 when this isn't a list of the realty app's.
+uint32_t placeOf(uint8_t* list, uint32_t i) {
+    uint32_t w[kRecordSize / 4];
+    uint8_t *d = nullptr, *e = nullptr, *r = nullptr;
+    uint32_t n = 0;
+    const bool is = list && rows::copy(&d, list + 8, 8) && d && rows::copy(&n, d + 0x18, 4) && n <= kRoom && i < n &&
+                    rows::copy(&e, d + 0x28 + 8 * i, 8) && e && rows::copy(&r, e + 8, 8) && r && rows::copy(w, r, sizeof(w)) && w[0] == kRecord;
+    return is ? w[kPlace / 4] : 0;
+}
+
+// The app has changed something its screen shows. Asked for every app's, so first what costs nothing.
+void hkField(uint8_t* field) {
+    const int pick = g_pick;
+    uint8_t shown[2], *list = nullptr;
+    if (pick >= 0 && (reinterpret_cast<uintptr_t>(field) & 7) == (kBuyShown & 7) && rows::copy(shown, field - 1, 2) && rows::copy(&list, field - kBuyShown + kList, 8)) {
+        if (const uint32_t place = placeOf(list, pick)) {
+            const int lot = lots::byPlace(place);
+            const uint8_t yes = 1;
+            g_app = field - kBuyShown;
+            g_open = shown[0] == 1 && shown[1] <= 1 && lot >= 0 && g_isOwned(lot) && rows::copy(field, &yes, 1) ? lot : -1;
+        }
+    }
+    o_field(field);
+}
+
+// A press on one of the lines comes as two messages, the line's and the property's behind it, in either order. The app must not take the
+// second for the property being selected anew: it would open the lines once more on top, or forget which lot they are of.
+bool linesOpen() {
+    uint8_t open = 0;
+    uint8_t* app = g_app;
+    return g_open >= 0 && app && rows::copy(&open, app + kLinesOpen, 1) && open == 1;
+}
+bool hkMessage(uint32_t channel, uint32_t* out) {
+    const bool r = o_message(channel, out);
+    uint32_t m[3];
+    if (!r || !rows::copy(m, out, sizeof(m)) || m[0] != kSelected) return r;
+    const bool property = m[2] == kProperties, ours = linesOpen();
+    if (property && !(ours && g_pick == static_cast<int>(m[1]))) {
+        g_pick = m[1] < kRoom ? static_cast<int>(m[1]) : -1;
+        return r;
+    }
+    const int lot = g_open;
+    if (!ours || lot < 0 || !g_isOwned(lot) || (!property && m[2] != kBuyLine)) return r;
+    const uint32_t focus[8] = {kFocus, m[1], m[2]};
+    if (rows::copy(out, focus, sizeof(focus)) && !property) g_first(lot);
+    return r;
+}
+
+void hkBuy(Call* c) {
+    uint32_t item = 0;
+    if (c->argc >= 2 && rows::copy(&item, reinterpret_cast<uint8_t*>(c->args[1]) + 0x14, 4)) {
+        const int lot = lots::byItem(item);
+        if (lot >= 0 && g_isOwned(lot)) {
+            if (c->ret && c->retc) c->ret[0] = 0;
+            return g_first(lot);
+        }
+    }
+    o_buy(c);
+}
+
+}  // namespace
+
+const char* add(uint8_t* gameBase, bool (*owned)(int), void (*first)(int)) {
+    g_isOwned = owned, g_first = first;
+    for (const Hook& h : {kField, kBuy, kMessage}) {
+        uint8_t code[16];
+        if (!rows::copy(code, gameBase + h.at, h.len) || rules::checksum(code, h.len) != h.sum) return "another mod uses the same game code";
+    }
+    if (const char* why = host::hook(kBuy.at, reinterpret_cast<void*>(&hkBuy), reinterpret_cast<void**>(&o_buy))) return why;  // first: the line never without it
+    if (const char* why = host::hook(kMessage.at, reinterpret_cast<void*>(&hkMessage), reinterpret_cast<void**>(&o_message))) return why;
+    return host::hook(kField.at, reinterpret_cast<void*>(&hkField), reinterpret_cast<void**>(&o_field));
+}
+
+bool priorityLine() { return g_open >= 0; }
+
+}  // namespace realty

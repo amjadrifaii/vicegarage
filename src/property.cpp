@@ -18,7 +18,9 @@
 #include "lots.h"
 #include "names.h"
 #include "property_rules.h"
+#include "realty.h"
 #include "rows.h"
+#include "settings.h"
 
 // How it works: the game knows its properties from three sorted tables (items, price bundles, awards) and a table of
 // places that is read again with every save. We add a row for each of our lots to each, made from a garage the game has.
@@ -365,7 +367,6 @@ uint32_t relay(Relay* r, void* spot) {
 
 // Which of our lots the car goes to that is being put away: the first in the order with room (lot_rules.h).
 std::atomic<bool> g_owned[kLots];  // the script keeps these up to date
-lots::Order g_order = lots::kHighestFirst;
 std::atomic<uint64_t> g_stored[kLots];  // when a lot last got a car since the player came near it, 0: not
 thread_local int t_from = -1;       // the lot the ordered car comes from, during the search for a spot
 thread_local int t_to = -1;         // and where that search sends the other one
@@ -390,7 +391,8 @@ int whereTo(uint32_t a, uint32_t b, const Each& like) {
     bool owned[kLots];
     int room[kLots];
     for (int i = 0; i < kLots; i++) owned[i] = g_owned[i], room[i] = owned[i] && i != t_from && hasRoom(i, a, b, like);
-    return t_from < 0 || (kTestFull >> t_from & 1) ? lots::chooseLot(g_order, owned, room) : lots::putAway(g_order, owned, room, t_from);
+    const lots::Order order = settings::now().order;
+    return t_from < 0 || (kTestFull >> t_from & 1) ? lots::chooseLot(order, owned, room) : lots::putAway(order, owned, room, t_from);
 }
 
 void hkSpots(uint32_t id, uint32_t a, uint32_t b, void* each) {
@@ -581,6 +583,14 @@ bool untouched(const Hook& h) {
     uint8_t b[16];
     return copy(b, g_base + h.at, h.len) && rules::checksum(b, h.len) == h.sum;
 }
+bool isOwned(int lot) { return g_owned[lot]; }
+void makeFirst(int lot) {
+    lots::Settings s = settings::now();
+    s.order = lots::first(s.order, lot);
+    settings::set(s);
+    game::logf("the lot by home %d gets cars first now", kAll[lot].home);
+}
+
 bool hook() {
     // After a reload the older copy's hooks may still be there for a moment. Longer than that: another mod has them.
     auto clean = [] { return untouched(kBuildList) && untouched(kFreePlaces) && g_base[kExitPlaces] != 0xE9 && untouched(kFindPlace) &&
@@ -608,6 +618,7 @@ bool hook() {
     if (const char* why = names::add(g_base)) game::logf("the lots have no names in the realty app: %s", why);
     if (const char* why = icons::answer(g_base)) game::logf("the app's buttons don't work for the lots: %s", why);
     else if (const char* no = icons::onMap(g_base)) game::logf("the map can't go to the lots: %s", no);
+    if (const char* why = realty::add(g_base, isOwned, makeFirst)) game::logf("the realty app has no Set Priority: %s", why);
     return true;
 }
 
@@ -622,6 +633,7 @@ bool jumpAt(uint32_t at) {
 // Runs from the mod's start: the rows must be there before a save that holds our garage is read. Puts them back if the
 // game reads its tables again. The thread holds the module until VISE stops the mod.
 DWORD WINAPI keepRows(void* module) {
+    settings::load(module);
     while (!ended() && !(g_base = host::gameBase())) Sleep(10);
     if (g_base && host::gameBuild() == kBuild) {
         g_hooked = hook();
@@ -640,8 +652,10 @@ DWORD WINAPI keepRows(void* module) {
                 for (int i = 0; i < kPlaces; i++)
                     if (!ours(i)) game::logf("the garage is off for now: the game's table of %s can't be used: %s (%d rows, the game's own has %d)", kTables[i].name, g_why[i] ? g_why[i] : "?", g_count[i], kTables[i].expect);
             }
+            settings::save();
             Sleep(5);
         }
+        settings::save();
         g_ready = false;
         giveRowsBack();
         takePlacesOut();  // VISE takes our hooks out itself, and keeps the module loaded
@@ -868,7 +882,16 @@ void script() {
         const Listed l = playing ? listed() : Listed{};
         const int home = gate.ask(now, playing, l.home);
         for (int g = 0; g < kLots; g++) {
+            const bool was = g_owned[g];
             g_owned[g] = playing && ownsLot(g);
+            if (had < 0 || was || !g_owned[g]) continue;  // had: those owned when the save was loaded are nothing new
+            bool owned[kLots];
+            for (int i = 0; i < kLots; i++) owned[i] = g_owned[i];
+            lots::Settings s = settings::now();
+            s.order = lots::bought(s.order, owned, g);
+            settings::set(s);
+        }
+        for (int g = 0; g < kLots; g++) {
             g_keep[g] = !playing || g_owned[g];
         }
         if (!playing) continue;
