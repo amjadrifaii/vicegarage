@@ -14,5 +14,7 @@ bool setPrice(int lot, uint32_t dollars);
 // -1: the game doesn't know the lot (yet). 0: not for sale in this save. 1: for sale, or bought.
 int unlocked(int lot);
 void unlock(int lot);
+// For unlocked() == -1, once the save is there: the game made its table of flags before ours were in. False: it is not as expected.
+bool addFlag(int lot);
 
 }  // namespace listing

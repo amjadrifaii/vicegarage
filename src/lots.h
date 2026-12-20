@@ -86,4 +86,9 @@ constexpr bool sameKind(uint64_t one, uint64_t other) { return one == other && !
 // Whether a car park with its middle there can have such spaces.
 bool mayHoldSpaces(float x, float y);
 
+// The game's table of which items are unlocked: rows of 16 bytes {key, unused, where the flag is}, room a power of two, each key at its own
+// place or the next free one after it. Where the key is, or where it would go; -1 when the table is nothing like that or too full to add to.
+struct FlagRow { int at = -1; bool there = false; };
+FlagRow flagRow(const uint8_t* rows, uint32_t room, uint32_t count, uint32_t key);
+
 }  // namespace lots

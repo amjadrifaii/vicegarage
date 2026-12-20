@@ -58,6 +58,8 @@ constexpr uint32_t kList = 0x7BD5A40, kListStride = 0x40;  // the property list 
 struct Hook { uint32_t at; size_t len; uint64_t sum; };
 constexpr Hook kBuildList{0x1EC5750, 12, 0x045AA609D2BDB0DEull}, kFreePlaces{0x2B214B0, 9, 0x1C9765A5486CD103ull};
 constexpr uint32_t kExitPlaces = 0x2ABFE80;
+// Where it makes the player's things from a save, and drops those its tables don't have.
+constexpr Hook kLoadItems{0x2887580, 13, 0xDB02575D96E67F49ull};
 // Where it looks up a garage's place, lists the free spots, picks a spot for a car, and notes a spot as taken.
 constexpr Hook kFindPlace{0x2B219D0, 12, 0x28D56ED1F636C033ull}, kFreeSpots{0x2B21DA0, 12, 0x045AA609D2BDB0DEull},
     kPickSpot{0x2B22FA0, 12, 0x045AA609D2BDB0DEull}, kNoteTaken{0x2B231F0, 12, 0xDA89586B4CCC3501ull};
@@ -245,8 +247,15 @@ rules::Settled g_settled[kPlaces];  // only the thread that keeps our rows in as
 const char* g_why[4];               // why our rows are not in a table
 int g_count[4];                     // and how long it was then
 
-// True when our rows are in the table, now or already.
-bool add(int i) {
+// Both the thread that keeps our rows in and the game's own add them.
+SRWLOCK g_addLock = SRWLOCK_INIT;
+struct AddLock {
+    AddLock() { AcquireSRWLockExclusive(&g_addLock); }
+    ~AddLock() { ReleaseSRWLockExclusive(&g_addLock); }
+};
+
+// True when our rows are in the table, now or already. sure: the table is whole, so there is nothing to wait for.
+bool add(int i, bool sure = false) {
     const Table& t = kTables[i];
     uint8_t *h = holder(t), *rows = nullptr;
     uint16_t n[2] = {};
@@ -259,7 +268,7 @@ bool add(int i) {
     if (!h || !copy(&rows, h + t.rows, 8) || !copy(n, h + t.count, 4) || !rows || !n[0]) return g_why[i] = "not loaded", g_count[i] = 0, false;
     if (n[0] > 0xFFFF - kLots) return no("full");
     // The places are whole when the game comes to read them, the only time we are asked for those.
-    if (i < kPlaces && !g_settled[i].ask(now, reinterpret_cast<uint64_t>(rows), n[0], t.expect)) {
+    if (i < kPlaces && !sure && !g_settled[i].ask(now, reinterpret_cast<uint64_t>(rows), n[0], t.expect)) {
         if (n[0] < t.expect) g_why[i] = "shorter than the game's own", g_count[i] = n[0];
         else if (!g_why[i] || g_count[i] != n[0]) g_why[i] = "still changing", g_count[i] = n[0];
         return false;
@@ -309,6 +318,7 @@ bool add(int i) {
 
 // The game's own places back, so it only ever frees its own memory.
 void takePlacesOut() {
+    const AddLock lock;
     if (!g_placesWere || !ours(kPlaces)) return;
     uint8_t* h = g_base + kTables[kPlaces].global;
     LONG n;
@@ -323,12 +333,29 @@ Fn o_build, o_free, o_exit;
 void* hkBuild(void* a, void* b, void* c, void* d) {
     uint16_t before = 0, after = 0;
     copy(&before, g_base + kList + 8, 2);
-    if (!ours(kPlaces)) add(kPlaces);
+    const auto places = [] {
+        const AddLock lock;
+        if (!ours(kPlaces)) add(kPlaces);
+    };
+    places();
     void* r = o_build(a, b, c, d);
-    if (!ours(kPlaces)) add(kPlaces);  // another mod behind ours has just put its places in: the table with both is ours too
+    places();  // another mod behind ours has just put its places in: the table with both is ours too
     copy(&after, g_base + kList + 8, 2);
     if (before != after) g_loads++;
     return r;
+}
+// The lots have to be in before the game reads a save, whatever else the PC is busy with: it drops a garage it does not know, with its cars.
+Fn o_load;
+void* hkLoad(void* a, void* b, void* c, void* d) {
+    if (g_hooked && !g_stop) {
+        const AddLock lock;
+        bool late = false, all = true;
+        for (int i = 0; i < kPlaces; i++)
+            if (!ours(i)) late = true, all &= add(i, true);
+        static int said = -1;  // it comes by several times for one save
+        if (const int what = !all ? 2 : late; what != said) said = what, game::logf(!all ? "a save is read without our garages" : late ? "our garages went in just before the save was read" : "our garages were in before the save was read");
+    }
+    return o_load(a, b, c, d);
 }
 void* hkFree(void* a, void* b, void* c, void* d) { takePlacesOut(); g_loads++; return o_free(a, b, c, d); }
 void* hkExit(void* a, void* b, void* c, void* d) { takePlacesOut(); return o_exit(a, b, c, d); }
@@ -704,6 +731,8 @@ bool hook() {
             host::unhook();
             return false;
         }
+    if (const char* why = free(kLoadItems) ? host::hook(kLoadItems.at, p(&hkLoad), reinterpret_cast<void**>(&o_load)) : "its code is not what was expected")
+        game::logf("our garages may come too late for a save: %s", why);
     if (!free(kSetup) || !untouched(kMakeSetup) || !untouched(kGameMemory)) game::logf("only 8 stored cars can be put out at once: the game's code for it is not what was expected");
     else if (const char* why = host::hook(kSetup.at, p(&hkSetup), reinterpret_cast<void**>(&o_setup))) game::logf("only 8 stored cars can be put out at once: %s", why);
     if (const char* why = names::add(g_base)) game::logf("the lots have no names in the realty app: %s", why);
@@ -750,12 +779,18 @@ DWORD WINAPI keepRows(void* module) {
         g_off = !g_hooked;
         if (g_hooked && parq) game::logf("Parq is here too: ours is in front of its hooks");
         if (!g_hooked) game::logf("another copy or mod is using the same game code, so the garage is off");
+#ifdef VG_TEST_LATE  // a test build: this thread sleeps while the save is read
+        while (g_hooked && !ended() && !ours(kItems)) Sleep(100);
+#endif
         ULONGLONG waiting = GetTickCount64(), told = 0;  // since when, and when the log last said why
         int turned = settings::now().noseIn != 0;
         while (g_hooked && !ended() && jumpAt(kFreePlaces.at) && jumpAt(kExitPlaces)) {
             bool all = true;
-            for (int i = 0; i < kPlaces; i++)
-                if (!ours(i) && !add(i)) all = false;
+            {
+                const AddLock lock;
+                for (int i = 0; i < kPlaces; i++)
+                    if (!ours(i) && !add(i)) all = false;
+            }
             if (all && listing::add(g_base)) {
                 const lots::Settings s = settings::now();
                 for (int g = 0; g < kLots; g++) listing::setPrice(g, s.dollars[g]);
@@ -1004,6 +1039,7 @@ void script() {
     if (g_cars) game::logf("%d spots; %d kinds of cars fit in them", rules::kSpots, g_cars);
     if (!ours(kPlaces)) add(kPlaces);  // a hot reload mid-game: the older copy took ours out
     lots::HomeGate gate;
+    bool noFlag[kLots] = {};
     AtLots at;
     at.goOn();
     int loads = g_loads, had = -1, homeWas = 0;
@@ -1020,6 +1056,7 @@ void script() {
             menu::forget();
             look = 0;  // and which are owned now, at once
             gate.saveLoaded();
+            for (bool& f : noFlag) f = false;
             at.saveLoaded();
         }
         const ULONGLONG now = GetTickCount64();
@@ -1077,11 +1114,17 @@ void script() {
                 break;  // one at a time: it takes a moment
             }
         for (int g = 0; g < kLots; g++) icons::keep(g, home ? lots::iconFor(g_owned[g], lots::onSale(g, home)) : lots::iconFor(g_owned[g], false));
-        for (int g = 0; g < kLots; g++)
-            if (sure && (lots::onSale(g, home) || g_owned[g]) && listing::unlocked(g) == 0) {  // one got for free is in the app too
+        for (int g = 0; g < kLots; g++) {
+            if (!sure || !(lots::onSale(g, home) || g_owned[g])) continue;  // one got for free is in the app too
+            if (listing::unlocked(g) < 0 && !noFlag[g]) {
+                noFlag[g] = true;  // once for each save
+                if (!listing::addFlag(g)) game::logf("the lot by home %d can't be in the app: the game's table of flags is not as expected", kAll[g].home);
+            }
+            if (listing::unlocked(g) == 0) {
                 listing::unlock(g);
                 game::logf("the lot by home %d is now in the app: %s", kAll[g].home, listing::unlocked(g) == 1 ? "yes" : "NO");
             }
+        }
     }
 }
 

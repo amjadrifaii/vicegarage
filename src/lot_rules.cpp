@@ -1,5 +1,6 @@
 #include "lots.h"
 
+#include <cstring>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -71,6 +72,17 @@ bool mayHoldSpaces(float x, float y) {
 }
 
 bool onSale(int lot, int home) { return home >= lot + 2; }
+
+FlagRow flagRow(const uint8_t* rows, uint32_t room, uint32_t count, uint32_t key) {
+    if (!rows || !key || !room || (room & (room - 1))) return {};
+    for (uint32_t i = key & (room - 1), n = 0; n < room; i = (i + 1) & (room - 1), n++) {
+        uint32_t k;
+        memcpy(&k, rows + size_t(i) * 16, 4);
+        if (k == key) return {static_cast<int>(i), true};
+        if (!k) return {count < room / 4 * 3 ? static_cast<int>(i) : -1, false};
+    }
+    return {};
+}
 
 static Order putAt(const Order& order, int lot, int where) {  // where: how many of the others come before it
     Order o{};

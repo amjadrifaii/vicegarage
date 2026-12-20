@@ -148,6 +148,31 @@ int unlocked(int lot) {
     return !flag || !copy(&f, flag, 1) ? -1 : (f & kSeen) == kSeen;
 }
 
+lots::FlagRow rowFor(const uint8_t* list, uint32_t room, uint32_t count, uint32_t key) {
+    __try {
+        return lots::flagRow(list, room, count, key);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return {};
+    }
+}
+// The game makes its table of flags once, from the items it has then. When ours came later, theirs go in here.
+bool addFlag(int lot) {
+    uint8_t *o = nullptr, *list = nullptr;
+    uint32_t n[2] = {};
+    const uint32_t key = kAll[lot].item;
+    if (!g_base || !copy(&o, g_base + kUnlocks, 8) || !o || !copy(n, o, 8) || !copy(&list, o + 8, 8) || !list || !n[0] || n[0] > 1u << 22) return false;
+    const lots::FlagRow r = rowFor(list, n[0], n[1], key);
+    if (r.there || r.at < 0) return r.there;
+    static uint8_t* flags = memory(kLots);  // stays when the mod goes: the game goes on reading it
+    if (!flags) return false;
+    uint8_t* row = list + size_t(r.at) * 16;
+    uint8_t* flag = flags + lot;
+    if (!copy(row + 8, &flag, 8)) return false;
+    InterlockedExchange(&at<LONG>(row), static_cast<LONG>(key));  // last: the key makes it a row
+    InterlockedIncrement(&at<LONG>(o + 4));
+    return true;
+}
+
 void unlock(int lot) {
     if (uint8_t* flag = flagOf(kAll[lot].item)) copy(flag, &kForSale, 1);
 }
