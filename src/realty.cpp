@@ -1,5 +1,7 @@
 #include "realty.h"
 
+#include <windows.h>
+
 #include <atomic>
 
 #include "game.h"
@@ -27,11 +29,12 @@ constexpr uint32_t kRecord = 0xFC99FFB8;  // what a record of the app's list sta
 constexpr uint32_t kPlace = 0x18, kRecordSize = 0x80;
 constexpr uint32_t kList = 0x38, kLinesOpen = 0x60, kBuyShown = 0x61;  // of the app itself
 constexpr uint32_t kRoom = 64;
+constexpr ULONGLONG kSamePress = 100;  // ms; both messages come within a frame or two
 constexpr uint32_t kSelected = 0xB841988C, kProperties = 0x45021B6F, kBuyLine = 0x7AD19407, kFocus = 0x984750E7;  // a message of the phone's screen: what happened, which one, in which list
 
 bool (*g_isOwned)(int);
 void (*g_first)(int);
-std::atomic<uint8_t*> g_app{nullptr};  // what the app keeps its state in, while g_open says a lot
+std::atomic<uint8_t*> g_app{nullptr};  // what the app keeps its state in
 std::atomic<int> g_pick{-1};      // the number of the property the player selected last
 std::atomic<int> g_open{-1};      // the owned lot whose lines are open
 
@@ -60,26 +63,29 @@ void hkField(uint8_t* field) {
     o_field(field);
 }
 
-// A press on one of the lines comes as two messages, the line's and the property's behind it, in either order. The app must not take the
-// second for the property being selected anew: it would open the lines once more on top, or forget which lot they are of.
-bool linesOpen() {
-    uint8_t open = 0;
-    uint8_t* app = g_app;
-    return g_open >= 0 && app && rows::copy(&open, app + kLinesOpen, 1) && open == 1;
+// A press on one of the lines comes as two messages, the line's and the property's behind it, in either order. When "Set Priority" was
+// pressed the app hears instead, for both, that the line has the focus: the property's alone would open the lines once more on top.
+// A press on any other line goes to the app as it is.
+int pickedLot() {  // the owned lot the player selected last, -1 when it was something else
+    uint8_t *app = g_app, *list = nullptr;
+    const int pick = g_pick;
+    const int lot = pick >= 0 && app && rows::copy(&list, app + kList, 8) ? lots::byPlace(placeOf(list, pick)) : -1;
+    return lot >= 0 && g_isOwned(lot) ? lot : -1;
 }
 bool hkMessage(uint32_t channel, uint32_t* out) {
+    static ULONGLONG pressed = 0;  // the game's scripts all run on one thread
     const bool r = o_message(channel, out);
     uint32_t m[3];
-    if (!r || !rows::copy(m, out, sizeof(m)) || m[0] != kSelected) return r;
-    const bool property = m[2] == kProperties, ours = linesOpen();
-    if (property && !(ours && g_pick == static_cast<int>(m[1]))) {
+    if (!r || !rows::copy(m, out, sizeof(m)) || m[0] != kSelected || (m[2] != kProperties && m[2] != kBuyLine)) return r;
+    const bool second = m[2] == kProperties && g_pick == static_cast<int>(m[1]) && GetTickCount64() - pressed < kSamePress;
+    if (m[2] == kProperties && !second) {
         g_pick = m[1] < kRoom ? static_cast<int>(m[1]) : -1;
         return r;
     }
-    const int lot = g_open;
-    if (!ours || lot < 0 || !g_isOwned(lot) || (!property && m[2] != kBuyLine)) return r;
-    const uint32_t focus[8] = {kFocus, m[1], m[2]};
-    if (rows::copy(out, focus, sizeof(focus)) && !property) g_first(lot);
+    const int lot = pickedLot();
+    if (lot < 0) return r;
+    const uint32_t focus[8] = {kFocus, 0, kBuyLine};
+    if (rows::copy(out, focus, sizeof(focus)) && !second) pressed = GetTickCount64(), g_first(lot);
     return r;
 }
 
