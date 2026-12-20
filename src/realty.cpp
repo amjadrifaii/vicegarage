@@ -3,17 +3,19 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cstring>
 
 #include "game.h"
 #include "host.h"
 #include "lots.h"
+#include "pictures.h"
 #include "property_rules.h"
 #include "rows.h"
 
 // How it works: the app keeps a record of each property in its list. For one that isn't the player's own it shows a "Buy" line above the
 // other two. An owned lot of ours gets that line too, with words of its own (names.cpp): when the app tells its screen whether the line is
 // shown, the answer becomes yes. A press on it sets the order, and the app hears only that the line has the focus: the lines
-// stay open, as after "Set destination". Buying an owned lot is never passed on to the game, whatever the app asks.
+// stay open, as after "Set destination". A record also names the picture its screen shows; a new one is put there the same way. Buying an owned lot is never passed on to the game, whatever the app asks.
 namespace realty {
 namespace {
 
@@ -26,11 +28,11 @@ void (*o_field)(uint8_t* field);
 bool (*o_message)(uint32_t channel, uint32_t* out);
 
 constexpr uint32_t kRecord = 0xFC99FFB8;  // what a record of the app's list starts with
-constexpr uint32_t kPlace = 0x18, kRecordSize = 0x80;
+constexpr uint32_t kPlace = 0x18, kPicture = 0x48, kRecordSize = 0x80;
 constexpr uint32_t kList = 0x38, kLinesOpen = 0x60, kBuyShown = 0x61;  // of the app itself
 constexpr uint32_t kRoom = 64;
 constexpr ULONGLONG kSamePress = 100;  // ms; both messages come within a frame or two
-constexpr uint32_t kSelected = 0xB841988C, kProperties = 0x45021B6F, kBuyLine = 0x7AD19407, kFocus = 0x984750E7;  // a message of the phone's screen: what happened, which one, in which list
+constexpr uint32_t kSelected = 0xB841988C, kProperties = 0x45021B6F, kBuyLine = 0x7AD19407, kFocus = 0x984750E7, kPhone = 0xC44A10D7;  // a message of the phone's screen: what happened, which one, in which list
 
 bool (*g_isOwned)(int);
 void (*g_first)(int);
@@ -38,14 +40,30 @@ std::atomic<uint8_t*> g_app{nullptr};  // what the app keeps its state in
 std::atomic<int> g_pick{-1};      // the number of the property the player selected last
 std::atomic<int> g_open{-1};      // the owned lot whose lines are open
 
-// The place of that number in the app's list, 0 when this isn't a list of the realty app's.
-uint32_t placeOf(uint8_t* list, uint32_t i) {
-    uint32_t w[kRecordSize / 4];
+std::atomic<bool> g_fresh{false};  // a lot has another picture
+
+// The record of that number in the app's list, copied to w. Null when this isn't a list of the realty app's.
+uint8_t* recordOf(uint8_t* list, uint32_t i, uint32_t (&w)[kRecordSize / 4]) {
     uint8_t *d = nullptr, *e = nullptr, *r = nullptr;
     uint32_t n = 0;
     const bool is = list && rows::copy(&d, list + 8, 8) && d && rows::copy(&n, d + 0x18, 4) && n <= kRoom && i < n &&
                     rows::copy(&e, d + 0x28 + 8 * i, 8) && e && rows::copy(&r, e + 8, 8) && r && rows::copy(w, r, sizeof(w)) && w[0] == kRecord;
-    return is ? w[kPlace / 4] : 0;
+    return is ? r : nullptr;
+}
+uint32_t placeOf(uint8_t* list, uint32_t i) {
+    uint32_t w[kRecordSize / 4];
+    return recordOf(list, i, w) ? w[kPlace / 4] : 0;
+}
+
+void showPictures() {  // from the app's script, as when it changes a picture itself
+    uint8_t *app = g_app, *list = nullptr;
+    uint32_t w[kRecordSize / 4];
+    if (!app || !rows::copy(&list, app + kList, 8)) return;
+    for (uint32_t i = 0; uint8_t* record = recordOf(list, i, w); i++) {
+        const int lot = lots::byPlace(w[kPlace / 4]);
+        const uint32_t* name = lot >= 0 ? pictures::nameOf(lot) : nullptr;
+        if (name && memcmp(name, &w[kPicture / 4], 8) && rows::copy(record + kPicture, name, 8)) o_field(record + kPicture);
+    }
 }
 
 // The app has changed something its screen shows. Asked for every app's, so first what costs nothing.
@@ -56,7 +74,7 @@ void hkField(uint8_t* field) {
         if (const uint32_t place = placeOf(list, pick)) {
             const int lot = lots::byPlace(place);
             const uint8_t yes = 1;
-            g_app = field - kBuyShown;
+            if (uint8_t* app = field - kBuyShown; g_app.exchange(app) != app) game::logf("the realty app is at %p", static_cast<void*>(app));
             g_open = shown[0] == 1 && shown[1] <= 1 && lot >= 0 && g_isOwned(lot) && rows::copy(field, &yes, 1) ? lot : -1;
         }
     }
@@ -74,6 +92,7 @@ int pickedLot() {  // the owned lot the player selected last, -1 when it was som
 }
 bool hkMessage(uint32_t channel, uint32_t* out) {
     static ULONGLONG pressed = 0;  // the game's scripts all run on one thread
+    if (channel == kPhone && g_fresh.exchange(false)) showPictures();
     const bool r = o_message(channel, out);
     uint32_t m[3];
     if (!r || !rows::copy(m, out, sizeof(m)) || m[0] != kSelected || (m[2] != kProperties && m[2] != kBuyLine)) return r;
@@ -115,5 +134,6 @@ const char* add(uint8_t* gameBase, bool (*owned)(int), void (*first)(int)) {
 }
 
 bool priorityLine() { return g_open >= 0; }
+void pictureChanged() { g_fresh = true; }
 
 }  // namespace realty

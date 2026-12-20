@@ -17,6 +17,7 @@
 #include "icons.h"
 #include "lots.h"
 #include "names.h"
+#include "pictures.h"
 #include "property_rules.h"
 #include "realty.h"
 #include "rows.h"
@@ -146,6 +147,7 @@ bool parkAt(uint8_t* row, const lots::Lot& lot) {
     }
     at<uint64_t>(row + 0x58) = reinterpret_cast<uint64_t>(points);
     at<uint32_t>(row + 0x60) = static_cast<uint32_t>(n | n << 16);
+    if (uint32_t* picture = pictures::nameOf(static_cast<int>(&lot - kAll))) at<void*>(row + 0x18) = picture, at<uint32_t>(row + 0x20) = 0x00010001;
     return true;
 }
 
@@ -861,6 +863,7 @@ void script() {
     AtLots at;
     int loads = g_loads, had = -1, homeWas = 0;
     ULONGLONG look = 0;
+    int numbered[kLots] = {-1, -1, -1, -1};  // the priority now on each lot's picture
     for (;; host::wait(0)) {
         if (loads != g_loads) {
             loads = g_loads;
@@ -905,6 +908,14 @@ void script() {
             homeWas = home;
             game::logf("home %d reached", home);
         }
+        bool owned[kLots];
+        for (int g = 0; g < kLots; g++) owned[g] = g_owned[g];
+        const lots::Order order = settings::now().order;
+        for (int g = 0; g < kLots; g++)
+            if (const int rank = lots::rankOf(order, owned, g); rank != numbered[g]) {
+                if (pictures::show(g, rank)) numbered[g] = rank, realty::pictureChanged();
+                break;  // one at a time: it takes a moment
+            }
         for (int g = 0; g < kLots; g++) icons::keep(g, home ? lots::iconFor(g_owned[g], lots::onSale(g, home)) : lots::iconFor(g_owned[g], false));
         for (int g = 0; g < kLots; g++)
             if (lots::onSale(g, home) && listing::unlocked(g) == 0) {

@@ -1,0 +1,5 @@
+// Photographs of the lots, taken in the game, 512 x 512 in the form paint::unpack reads. The number is the home the lot is sold from.
+2 RCDATA "pictures/home2.bc1"
+3 RCDATA "pictures/home3.bc1"
+4 RCDATA "pictures/home4.bc1"
+5 RCDATA "pictures/home5.bc1"
