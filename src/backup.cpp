@@ -65,11 +65,14 @@ void all() {
 }
 
 DWORD WINAPI run(void* module) {
+    const HANDLE turn = CreateMutexW(nullptr, FALSE, L"Local\\ViceGarage save backup");  // a second copy of the mod, or of the game, waits
+    if (turn) WaitForSingleObject(turn, 60000);
     try {
         all();
     } catch (const std::exception&) {
         game::logf("your saves could NOT be backed up: a folder could not be read");
     }
+    if (turn) ReleaseMutex(turn), CloseHandle(turn);
     FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
 }
 
