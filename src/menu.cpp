@@ -13,7 +13,7 @@ namespace {
 
 std::atomic<State> g_state[lots::kLots];
 std::atomic<bool> g_want[lots::kLots];
-constexpr int kDefaults = lots::kLots;  // the row below the lots
+constexpr int kCars = lots::kLots, kDefaults = kCars + 1;  // the rows below the lots
 
 void dollars(char (&to)[32], uint32_t n) {  // $1,000,000
     if (n >= 1000000) snprintf(to, sizeof(to), "$%u,%03u,%03u", n / 1000000, n / 1000 % 1000, n % 1000);
@@ -40,6 +40,10 @@ int32_t rows(family::Row* out, int32_t room) {
         snprintf(r.select, sizeof(r.select), "get it for free");
         snprintf(r.ask, sizeof(r.ask), "Get %s for free? It will be yours in this save, as if you had bought it.", lots::kAll[g].name);
     }
+    family::Row& c = out[kCars] = {sizeof(family::Row), family::kCanChange};
+    snprintf(c.label, sizeof(c.label), "Cars are parked");
+    snprintf(c.value, sizeof(c.value), "%s", s.noseIn ? "Nose in" : "Nose out");
+    snprintf(c.note, sizeof(c.note), "Which way your cars stand in all four lots. Cars that are parked already turn round the next time you arrive.");
     family::Row& r = out[kDefaults] = {sizeof(family::Row), family::kCanSelect};
     snprintf(r.label, sizeof(r.label), "Restore default prices");
     snprintf(r.note, sizeof(r.note), "Puts the prices of all four lots back to what they were.");
@@ -53,6 +57,9 @@ void press(int32_t row, int32_t key) {
     lots::Settings s = settings::now();
     if (row == kDefaults) {
         memcpy(s.dollars, lots::defaults().dollars, sizeof(s.dollars));
+    } else if (row == kCars) {
+        if (key == family::kSelect) return;
+        s.noseIn = !s.noseIn;
     } else if (key == family::kSelect) {
         g_want[row] = true;
         return;

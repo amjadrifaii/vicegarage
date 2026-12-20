@@ -1,4 +1,4 @@
-// What the player chose, the same for all saves: the order in which the lots get cars, and their prices. Kept in ViceGarage.ini beside the plugin.
+// What the player chose, the same for all saves: the order in which the lots get cars, their prices, and which way the cars stand. Kept in ViceGarage.ini beside the plugin.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -10,6 +10,7 @@ namespace lots {
 struct Settings {
     Order order;
     uint32_t dollars[kLots];
+    uint32_t noseIn;  // 1: the cars stand with the nose away from the lane
 };
 Settings defaults();
 Settings read(const std::string& text);  // a line that makes no sense counts as not there

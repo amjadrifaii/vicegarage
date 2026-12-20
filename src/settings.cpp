@@ -11,7 +11,7 @@
 namespace lots {
 
 Settings defaults() {
-    Settings s{kHighestFirst, {}};
+    Settings s{kHighestFirst, {}, 0};
     for (int i = 0; i < kLots; i++) s.dollars[i] = kAll[i].dollars;
     return s;
 }
@@ -36,6 +36,8 @@ Settings read(const std::string& text) {
             if (seen == (1 << kLots) - 1) s.order = o;
         } else if (sscanf_s(line.c_str(), " price home %d = %lld", &home, &dollars) == 2 && home >= 2 && home < 2 + kLots && dollars >= 0 && dollars <= kMostDollars) {
             s.dollars[home - 2] = static_cast<uint32_t>(dollars);
+        } else if (char way[8]; sscanf_s(line.c_str(), " cars = nose %7s", way, static_cast<unsigned>(sizeof(way))) == 1) {
+            if (!strcmp(way, "in") || !strcmp(way, "out")) s.noseIn = way[0] == 'i';
         }
     }
     return s;
@@ -46,6 +48,7 @@ std::string write(const Settings& s) {
     int n = snprintf(b, sizeof(b), "; ViceGarage. The lots by the home they come with, 2 to 5.\r\npriority = %d, %d, %d, %d\r\n", s.order.lot[0] + 2, s.order.lot[1] + 2,
                      s.order.lot[2] + 2, s.order.lot[3] + 2);
     for (int i = 0; i < kLots; i++) n += snprintf(b + n, sizeof(b) - n, "price home %d = %u\r\n", i + 2, s.dollars[i]);
+    snprintf(b + n, sizeof(b) - n, "cars = nose %s\r\n", s.noseIn ? "in" : "out");
     return b;
 }
 

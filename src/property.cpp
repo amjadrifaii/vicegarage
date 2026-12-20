@@ -127,6 +127,7 @@ bool parkAt(uint8_t* row, const lots::Lot& lot) {
         at<float>(p + 0x14) = y;
         at<float>(p + 0x18) = z;
     };
+    const bool noseIn = settings::now().noseIn != 0;
     float was[3];
     memcpy(was, spot + 0x10, sizeof(was));
     int n = 0;
@@ -135,7 +136,7 @@ bool parkAt(uint8_t* row, const lots::Lot& lot) {
         memcpy(p, spot, 0x40);
         at<uint32_t>(p) = rules::spotName(i);
         put(p, bays[i].x, bays[i].y, bays[i].z);
-        at<float>(p + 0x20) = bays[i].heading * 0.01745329252f;
+        at<float>(p + 0x20) = lots::heading(bays[i].heading, noseIn) * 0.01745329252f;
     }
     for (int i = 0; i < c; i++) {
         uint8_t* o = old + i * 0x40;
@@ -636,6 +637,23 @@ bool jumpAt(uint32_t at) {
 
 // Runs from the mod's start: the rows must be there before a save that holds our garage is read. Puts them back if the
 // game reads its tables again. The thread holds the module until VISE stops the mod.
+// The spaces of all lots the other way round, when the player chose so. The game looks there each time it puts a car out; the cars that
+// stand in a lot already are put out anew once the player is away from its spaces.
+void turnSpaces(bool noseIn) {
+    const Table& t = kTables[kPlaces];
+    uint16_t n = 0;
+    if (!copy(&n, holder(t) + t.count, 2)) return;
+    for (int g = 0; g < kLots; g++)
+        for (int i = 0; i < n; i++) {
+            uint8_t* row = g_rows[kPlaces] + size_t(i) * t.stride;
+            if (at<uint32_t>(row) != kAll[g].place) continue;
+            uint8_t* points = at<uint8_t*>(row + 0x58);
+            for (int k = 0; k < kAll[g].count; k++)
+                if (at<uint32_t>(points + k * 0x40) == rules::spotName(k)) at<float>(points + k * 0x40 + 0x20) = lots::heading(kAll[g].bays[k].heading, noseIn) * 0.01745329252f;
+            g_stored[g] = GetTickCount64();
+        }
+}
+
 DWORD WINAPI keepRows(void* module) {
     settings::load(module);
     while (!ended() && !(g_base = host::gameBase())) Sleep(10);
@@ -643,6 +661,7 @@ DWORD WINAPI keepRows(void* module) {
         g_hooked = hook();
         if (!g_hooked) game::logf("another copy or mod is using the same game code, so the garage is off");
         ULONGLONG waiting = GetTickCount64(), told = 0;  // since when, and when the log last said why
+        int turned = settings::now().noseIn != 0;
         while (g_hooked && !ended() && jumpAt(kFreePlaces.at) && jumpAt(kExitPlaces)) {
             bool all = true;
             for (int i = 0; i < kPlaces; i++)
@@ -651,6 +670,7 @@ DWORD WINAPI keepRows(void* module) {
                 const lots::Settings s = settings::now();
                 for (int g = 0; g < kLots; g++) listing::setPrice(g, s.dollars[g]);
             }
+            if (const int in = settings::now().noseIn != 0; in != turned && ours(kPlaces)) turnSpaces(in != 0), turned = in;
             g_ready = all;
             const ULONGLONG now = GetTickCount64();
             if (all) waiting = now, told = 0;

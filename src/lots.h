@@ -28,6 +28,8 @@ struct Lot {
     uint32_t region;   // the game's text for the part of the map it is in, as the realty app shows it
     struct { float x, y, z; } at;  // its icon on the map: in the lane by the spaces
 };
+// Which way a car stands in a space: its nose to the lane, as the spaces are written down, or away from it.
+constexpr float heading(float toLane, bool noseIn) { return !noseIn ? toLane : toLane < 180 ? toLane + 180 : toLane - 180; }
 template <int N> constexpr int countOf(const Bay (&)[N]) { return N; }
 inline constexpr Lot kAll[kLots] = {
     {0x7647A512, 0x7647A5B2, 0x7647A5E2, 2, 7500, kHome2Bays, countOf(kHome2Bays), 0x7647A5D2,
