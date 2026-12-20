@@ -87,6 +87,8 @@ the priority and the way cars are parked are the same for all your saves. They a
   `saves-backup-` and a long number, next to the `saves` folder. The newest ten are kept, and everything from the last three days.
   To go back to one, close the game and put its contents in the `saves` folder. `vise.log` names each copy.
 - The game's own garages hold 20 cars at most. Pegassi Tower has 118 slots, which the mod adds to the game's data while it runs.
+- The game itself only has room for 40 registered cars in total, counting both characters' cars and the ones in use. One more was
+  never made. From 0.3.2 on, the mod raises that to 400 while it runs.
 - Your lots fill before the game's own garages, even when one of those is closer, and the lot with the star comes first. When you
   register a car, or order one that's kept somewhere else, the car you had goes to the first free space there. When you order
   a car that's kept in a lot, the one you had takes its space. The game's delivery app doesn't say where each car is parked.

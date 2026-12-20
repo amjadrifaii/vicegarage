@@ -45,6 +45,10 @@ template <class F> void winNearest(float* nearest, F show) {
 }
 bool holds(const uint32_t* list, uint32_t n, uint32_t first, uint32_t count);  // one of first, first + 1 ... in the list?
 
+// The game's table of sizes: n lists, a name is in the list name % n. Where the size of that name is, or nullptr.
+struct SizeNode { uint32_t name, size; SizeNode* next; };
+uint32_t* sizeOf(SizeNode* const* lists, uint32_t n, uint32_t name);
+
 uint64_t checksum(const uint8_t* p, size_t n);  // FNV-1a
 
 // May our rows go into a table of the game's now? At its known length at once. Longer means that another mod added rows: then

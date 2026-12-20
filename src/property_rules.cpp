@@ -81,6 +81,13 @@ bool holds(const uint32_t* list, uint32_t n, uint32_t first, uint32_t count) {
         if (list[i] - first < count) return true;
     return false;
 }
+uint32_t* sizeOf(SizeNode* const* lists, uint32_t n, uint32_t name) {
+    if (!lists || !n) return nullptr;
+    for (SizeNode* s = lists[name % n]; s; s = s->next)
+        if (s->name == name) return &s->size;
+    return nullptr;
+}
+
 uint64_t checksum(const uint8_t* p, size_t n) {
     uint64_t h = 0xCBF29CE484222325ull;
     for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001B3ull;

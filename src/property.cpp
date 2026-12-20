@@ -71,6 +71,9 @@ constexpr Hook kFill{0x4EA2E10, 12, 0x0ED301F8B353E546ull};
 constexpr Hook kSetup{0x32E8450, 12, 0x11E3366BCBE0F368ull};
 constexpr Hook kMakeSetup{0x32E5EE0, 12, 0x76EE776A51C8D769ull}, kGameMemory{0x4D9C140, 12, 0x5E48B5957A7D6054ull};  // called, not hooked
 constexpr uint32_t kSetups = 0xA4A03C0;
+// Where it makes the room for all registered cars, of both characters and the ones in use. Its size is in the game's table of sizes: 40.
+constexpr Hook kMakeCarRoom{0x5D19040, 12, 0xA2FF9985F8913E36ull};
+constexpr uint32_t kSizes = 0xABBEEF0, kCarRoom = 0x7ED5610, kCarRoomName = 0xC5CAFB2C;
 constexpr Hook kTakeOff{0x25F330, 14, 0x91572CA328BBDECDull};  // called, not hooked
 
 uint8_t* g_base;
@@ -634,6 +637,29 @@ uint32_t* hkSetup(uint32_t* out, uint32_t a, void* b, uint32_t c) {  // on the t
     return o_setup(out, a, b, c);
 }
 
+// The game has room for 40 registered cars, and one more is never made: too few for the lots. It asks for the size once, when it starts.
+void (*o_makeCarRoom)();
+void hkMakeCarRoom() {
+    constexpr uint32_t kWanted = 400;  // the lots, the game's garages and those of other mods
+    uint8_t* sizes = at<uint8_t*>(g_base + kSizes);
+    uint32_t* size = sizes ? rules::sizeOf(at<rules::SizeNode**>(sizes + 8), at<uint32_t>(sizes + 0x10), kCarRoomName) : nullptr;
+    const uint32_t had = size ? *size : 0;
+    if (had && had < kWanted) *size = kWanted;
+    o_makeCarRoom();
+    uint8_t* room = at<uint8_t*>(g_base + kCarRoom);
+    game::logf("the game has room for %u registered cars now, instead of %u", room ? at<uint32_t>(room + 0xC) : 0, had);
+}
+void moreCars() {
+    uint8_t* room = nullptr;
+    uint32_t n = 0;
+    if (copy(&room, g_base + kCarRoom, 8) && room) {  // after a reload, or when we come too late
+        if (copy(&n, room + 0xC, 4) && n < 400) game::logf("the game has room for only %u registered cars: ViceGarage has to be there when it starts", n);
+        return;
+    }
+    const char* why = free(kMakeCarRoom) ? host::hook(kMakeCarRoom.at, reinterpret_cast<void*>(&hkMakeCarRoom), reinterpret_cast<void**>(&o_makeCarRoom)) : "its code is not what was expected";
+    if (why) game::logf("the game has room for only 40 registered cars: %s", why);
+}
+
 // Parq (vise-parq) hooks the same functions and gives up when one is taken, and the cars in its garages are lost at the next save. Ours can
 // go in front of its hooks, so it goes first. Its last one is where the game builds its property list.
 bool letParqGoFirst() {
@@ -718,6 +744,7 @@ DWORD WINAPI keepRows(void* module) {
     settings::load(module);
     while (!ended() && !(g_base = host::gameBase())) Sleep(10);
     if (g_base && host::gameBuild() == kBuild) {
+        moreCars();  // first: the game does not wait
         const bool parq = letParqGoFirst();
         g_hooked = hook();
         g_off = !g_hooked;
