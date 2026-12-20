@@ -31,16 +31,16 @@ void unpack(const uint8_t* stored, int w, int h, uint8_t* points) {
 }
 
 namespace {
-struct Point { float x, y; };
-// Each number as one line that is drawn without lifting the pen, one unit high, around the middle.
-constexpr Point kOne[] = {{-0.2f, -0.28f}, {0.06f, -0.5f}, {0.06f, 0.5f}};
-constexpr Point kTwo[] = {{-0.29f, -0.22f}, {-0.23f, -0.4f}, {-0.08f, -0.5f}, {0.1f, -0.5f}, {0.25f, -0.4f}, {0.29f, -0.22f}, {0.2f, -0.02f}, {-0.29f, 0.5f}, {0.31f, 0.5f}};
-constexpr Point kThree[] = {{-0.28f, -0.36f}, {-0.1f, -0.5f}, {0.1f, -0.5f}, {0.26f, -0.38f}, {0.26f, -0.18f}, {0.1f, -0.04f}, {-0.06f, -0.04f}, {0.1f, -0.04f}, {0.29f, 0.12f}, {0.29f, 0.34f}, {0.1f, 0.5f}, {-0.1f, 0.5f}, {-0.3f, 0.36f}};
-constexpr Point kFour[] = {{0.14f, 0.5f}, {0.14f, -0.5f}, {-0.34f, 0.2f}, {0.34f, 0.2f}};
-
-float away(float x, float y, Point a, Point b) {  // from the line between a and b
-    const float dx = b.x - a.x, dy = b.y - a.y, t = std::clamp(((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy), 0.0f, 1.0f);
-    return std::hypot(x - a.x - t * dx, y - a.y - t * dy);
+// How far x, y is inside a star around 0, 0 whose points are 1 away, one of them up. Negative: outside.
+float inStar(float x, float y) {
+    constexpr float kTurn = 3.14159265f / 5;
+    const float from = std::hypot(x, y);
+    float a = std::fmod(std::atan2(std::abs(x), -y), 2 * kTurn);  // all ten half points are alike: seen from the nearest one
+    if (a > kTurn) a = 2 * kTurn - a;
+    const float px = from * std::cos(a), py = from * std::sin(a);
+    constexpr float kIn = 0.46f;  // how far in it goes between two points
+    const float ex = kIn * std::cos(kTurn) - 1, ey = kIn * std::sin(kTurn);
+    return (ey * (1 - px) + ex * py) / std::hypot(ex, ey);
 }
 void lay(uint8_t* p, const uint8_t (&colour)[3], float how) {
     how = std::clamp(how, 0.0f, 1.0f);
@@ -48,12 +48,9 @@ void lay(uint8_t* p, const uint8_t (&colour)[3], float how) {
 }
 }  // namespace
 
-void number(uint8_t* points, int size, int n) {
-    if (n < 1 || n > 4) return;
-    const Point* const lines[] = {kOne, kTwo, kThree, kFour};
-    constexpr int counts[] = {sizeof(kOne) / sizeof(Point), sizeof(kTwo) / sizeof(Point), sizeof(kThree) / sizeof(Point), sizeof(kFour) / sizeof(Point)};
+void star(uint8_t* points, int size) {
     constexpr uint8_t kPink[3] = {226, 52, 120}, kWhite[3] = {255, 255, 255};  // the app's own colours
-    const float middle = size * 0.14f, radius = size * 0.1f, ring = size * 0.012f, high = radius * 1.05f, pen = radius * 0.13f;
+    const float middle = std::round(size * 0.14f), radius = size * 0.1f, ring = size * 0.012f, tip = radius * 0.72f;
     const int end = std::min(size, static_cast<int>(middle + radius + ring) + 2);
     for (int y = 0; y < end; y++)
         for (int x = 0; x < end; x++) {
@@ -61,9 +58,7 @@ void number(uint8_t* points, int size, int n) {
             uint8_t* p = points + (size_t{1} * y * size + x) * 4;
             lay(p, kWhite, radius + ring - from + 0.5f);
             lay(p, kPink, radius - from + 0.5f);
-            float near_ = 1e9f;
-            for (int i = 0; i + 1 < counts[n - 1]; i++) near_ = std::min(near_, away(dx / high, dy / high, lines[n - 1][i], lines[n - 1][i + 1]) * high);
-            if (from < radius) lay(p, kWhite, pen - near_ + 0.5f);
+            lay(p, kWhite, inStar(dx / tip, (dy - radius * 0.04f) / tip) * tip + 0.5f);
         }
 }
 

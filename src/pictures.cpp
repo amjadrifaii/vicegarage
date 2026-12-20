@@ -46,7 +46,7 @@ uint32_t* nameOf(int lot) {
     return g_names[lot];
 }
 
-bool show(int lot, int rank) {
+bool show(int lot, bool star) {
     const vise_gameui_api_v1* api = screens();
     uint32_t* mine = nameOf(lot);
     if (!api || !mine) return false;
@@ -61,14 +61,14 @@ bool show(int lot, int rank) {
     QueryPerformanceCounter(&a);
     std::vector<uint8_t> p(size_t{kSide} * kSide * 4);
     paint::unpack(static_cast<const uint8_t*>(stored), kSide, kSide, p.data());
-    paint::number(p.data(), kSide, rank);
+    if (star) paint::star(p.data(), kSide);
     static bool second[lots::kLots];
     char name[40];
     snprintf(name, sizeof(name), second[lot] ? "vicegarage_lot_%d_b" : "vicegarage_lot_%d", lots::kAll[lot].home);
     uint64_t key = 0;
     const vise_status_t r = api->picture_rgba(api->ctx, name, kSide, kSide, p.data(), p.size(), &key);
     QueryPerformanceCounter(&b), QueryPerformanceFrequency(&f);
-    game::logf("picture %s rank %d: status %d, key %016llX, %.2f ms", name, rank, static_cast<int>(r), static_cast<unsigned long long>(key), (b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart);
+    game::logf("picture %s%s: status %d, key %016llX, %.2f ms", name, star ? " with the star" : "", static_cast<int>(r), static_cast<unsigned long long>(key), (b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart);
     if (r != VISE_OK || !key) return false;
     InterlockedExchange64(reinterpret_cast<volatile LONG64*>(mine), static_cast<LONG64>(key));
     second[lot] = !second[lot];

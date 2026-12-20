@@ -868,7 +868,7 @@ void script() {
     AtLots at;
     int loads = g_loads, had = -1, homeWas = 0;
     ULONGLONG look = 0;
-    int numbered[kLots] = {-1, -1, -1, -1};  // the priority now on each lot's picture
+    int starred[kLots] = {-1, -1, -1, -1};  // whether each lot's picture has the star
     for (;; host::wait(0)) {
         family::keep();
         if (loads != g_loads) {
@@ -928,8 +928,8 @@ void script() {
         for (int g = 0; g < kLots; g++) owned[g] = g_owned[g];
         const lots::Order order = settings::now().order;
         for (int g = 0; g < kLots; g++)
-            if (const int rank = lots::rankOf(order, owned, g); rank != numbered[g]) {
-                if (pictures::show(g, rank)) numbered[g] = rank, realty::pictureChanged();
+            if (const int star = lots::rankOf(order, owned, g) == 1; star != starred[g]) {
+                if (pictures::show(g, star != 0)) starred[g] = star, realty::pictureChanged();
                 break;  // one at a time: it takes a moment
             }
         for (int g = 0; g < kLots; g++) icons::keep(g, home ? lots::iconFor(g_owned[g], lots::onSale(g, home)) : lots::iconFor(g_owned[g], false));
