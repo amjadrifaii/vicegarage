@@ -1,6 +1,7 @@
 // The parking lots: their ids, prices and spaces. The ids are in people's saves: never change them.
 // Not to be used again: 0x7647A501 to 505, 0x7647A5A1 to 5A5 and 0x7647A5F1 to 5F5, from early test versions.
 #pragma once
+#include <string>
 #include <cstdint>
 
 #include "lot_bays.h"
@@ -62,7 +63,11 @@ struct Visit {
     struct Say { int left = -1; uint32_t by = 0; int came = -1; };
     int lot = -1;
     uint32_t who = 0;
+    bool spots = false;  // at its spaces themselves
     Say look(int here, uint32_t now);
+    // For a newer copy of the mod, loaded while the game runs: what the game was told last. read changes nothing when it isn't that.
+    std::string text() const;
+    bool read(const char* text);
 };
 // Whether to have the cars of the lot the player is at taken in and put out anew, as one was stored there at that time (0: none).
 constexpr bool putOutAnew(uint64_t storedMs, uint64_t nowMs, bool atSpaces) { return storedMs && nowMs >= storedMs + 2000 && !atSpaces; }

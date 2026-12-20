@@ -774,8 +774,25 @@ void letCarsGo(uint32_t place, uint32_t who) {
 // The lots without an area on the map: says to the game what it says by itself at the tower, when the player comes and goes.
 class AtLots {
 public:
-    void saveLoaded() { at_ = {}, spots_ = false; }
+    // After a hot reload: the game goes by what the copy before told it, so this one goes on from there. Without that the game counts
+    // the player as still at that lot and puts no car out there again. Windows keeps the text for as long as the game runs.
+    void goOn() {
+        char t[40] = "";
+        if (!GetEnvironmentVariableA(kTold, t, sizeof(t)) || !at_.read(t)) return;
+        if (!g_who) g_who = at_.who;
+        if (at_.lot >= 0) game::logf("the player was at the lot by home %d already", kAll[at_.lot].home);
+    }
+    void saveLoaded() { at_ = {}, remember(); }
     void look(ULONGLONG now) {
+        tellGame(now);
+        remember();
+    }
+    void letGo() const {
+        if (at_.lot >= 0) letCarsGo(kAll[at_.lot].place, at_.who);
+        else letCarsGo(kAll[kTower].place, g_visitor);
+    }
+private:
+    void tellGame(ULONGLONG now) {
         if (now < next_ || !ours(kPlaces)) return;
         next_ = now + 250;
         uint64_t half = 0, z = 0;
@@ -789,9 +806,9 @@ public:
         // Who is played comes from the game, which says so at any place of its own. After a change of character the first one leaves.
         const lots::Visit::Say change = at_.look(here, g_who);
         if (change.left >= 0) {
-            if (spots_) say(o_leave, kAtSpots, change.left, change.by);
+            if (at_.spots) say(o_leave, kAtSpots, change.left, change.by);
             leave(change.left, change.by);
-            spots_ = false;
+            at_.spots = false;
             game::logf("the player left the lot by home %d", kAll[change.left].home);
         }
         if (change.came >= 0) {
@@ -801,23 +818,25 @@ public:
             game::logf("the player is at the lot by home %d", kAll[change.came].home);
         }
         if (at_.lot < 0) return;
-        if (const bool spots = lots::atSpaces(at_.lot, p[0], p[1], spots_); spots != spots_) spots_ = spots, say(spots ? o_enter : o_leave, kAtSpots, at_.lot, at_.who);
+        if (const bool spots = lots::atSpaces(at_.lot, p[0], p[1], at_.spots); spots != at_.spots) at_.spots = spots, say(spots ? o_enter : o_leave, kAtSpots, at_.lot, at_.who);
         // The game puts the stored cars out on arrival only. One stored since then needs another arrival, which the next look is.
-        if (lots::putOutAnew(g_stored[at_.lot], now, spots_)) {
+        if (lots::putOutAnew(g_stored[at_.lot], now, at_.spots)) {
             leave(at_.lot, at_.who);
             game::logf("the cars at the lot by home %d changed: put out anew", kAll[at_.lot].home);
             at_ = {};
         }
     }
-    void letGo() const {
-        if (at_.lot >= 0) letCarsGo(kAll[at_.lot].place, at_.who);
-        else letCarsGo(kAll[kTower].place, g_visitor);
+    void remember() {
+        lots::Visit v = at_;
+        v.who = g_who;
+        std::string t = v.text();
+        if (t != told_) SetEnvironmentVariableA(kTold, t.c_str()), told_ = std::move(t);
     }
-private:
+    static constexpr const char* kTold = "ViceGarage-at";
+    std::string told_;
     static void say(Moved f, uint32_t kind, int lot, uint32_t who) { f(kAll[lot].place, kind, who, kAll[lot].area); }
     static void leave(int lot, uint32_t who) { say(o_leave, kOnProperty, lot, who), say(o_leave, kNear, lot, who); }
     lots::Visit at_;
-    bool spots_ = false;
     ULONGLONG next_ = 0;
 };
 
@@ -866,6 +885,7 @@ void script() {
     if (!ours(kPlaces)) add(kPlaces);  // a hot reload mid-game: the older copy took ours out
     lots::HomeGate gate;
     AtLots at;
+    at.goOn();
     int loads = g_loads, had = -1, homeWas = 0;
     ULONGLONG look = 0;
     int starred[kLots] = {-1, -1, -1, -1};  // whether each lot's picture has the star

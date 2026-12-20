@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace lots {
 
@@ -38,6 +39,19 @@ Visit::Say Visit::look(int here, uint32_t now) {
     who = now;
     say.came = lot;
     return say;
+}
+
+std::string Visit::text() const {
+    char t[40];
+    snprintf(t, sizeof(t), "%d %u %d", lot, who, spots ? 1 : 0);
+    return t;
+}
+bool Visit::read(const char* text) {
+    int l = 0, s = 0;
+    unsigned w = 0;
+    if (sscanf_s(text, "%d %u %d", &l, &w, &s) != 3 || l < -1 || l >= kTower || !w) return false;
+    lot = l, who = w, spots = s != 0;
+    return true;
 }
 
 bool atSpaces(int lot, float x, float y, bool before) { return toSpaces(lot, x, y) < (before ? 25 : 15); }
