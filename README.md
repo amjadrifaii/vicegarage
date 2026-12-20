@@ -22,14 +22,18 @@ system. Part of the [ViceGarage suite](#part-of-the-vicegarage-suite) of plugins
 A lot stays on sale, and stays yours, after the story moves you to another home. **Already have the Pegassi Tower garage from an
 earlier version? You keep it**, and it shows as owned in the app.
 
-<p align="center"><img src="images/lots.jpg" width="640" alt="The four lots with cars in them"></p>
+<p align="center"><img src="images/lots.jpg" width="800" alt="The four lots with cars in them"></p>
 
 ## In the realty app
 
 Pick a lot to set it as your destination or to see it on the map. On a lot you own there is also **Set Priority**: that lot gets
 your cars first, and its picture has a star. Until you choose one yourself, the most expensive lot you own comes first.
 
-<p align="center"><img src="images/realty-app.jpg" width="640" alt="The realty app with a lot for sale, a lot with the star, and Set Priority"></p>
+<p align="center"><img src="images/realty-app.jpg" width="800" alt="The realty app: a lot on sale, the Buy button, the star and Set Priority"></p>
+
+The lots are on the map too, with the cars you keep there and how many spaces are empty.
+
+<p align="center"><img src="images/lots-on-the-map.jpg" width="800" alt="The map with all four lots in the list"></p>
 
 ## In the pause menu
 
@@ -39,7 +43,9 @@ The pause menu has a **ViceGarage** page:
 - Select a lot to get it for free, if you don't want to pay.
 - Which way your cars are parked: nose out or nose in.
 
-<p align="center"><img src="images/menu.jpg" width="640" alt="The ViceGarage page in the pause menu"></p>
+<p align="center"><img src="images/menu.jpg" width="800" alt="The ViceGarage page in the pause menu"></p>
+
+<p align="center"><img src="images/parking-direction.jpg" width="800" alt="The same two cars parked nose out and nose in"></p>
 
 <p align="center"><img src="images/stored-vehicles.jpg" width="480" alt="The game's register screen: 3/121 stored vehicles"><br>The count when you register a car, with the 118 new spots in it.</p>
 
