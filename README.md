@@ -83,6 +83,9 @@ the priority and the way cars are parked are the same for all your saves. They a
 - **Removing the mod loses the cars parked in its lots.** The save still loads without it, but the lots and the cars in them
   are missing. Put the mod back before anything is saved and they return. Once the game has saved or autosaved without it, they are
   gone for good. Before you remove it, back up your saves and make sure no car you want to keep is parked in one of them.
+- **Your saves are copied each time the game starts**, when they have changed since the last copy. The copies are folders named
+  `saves-backup-` and a long number, next to the `saves` folder. The newest ten are kept, and everything from the last three days.
+  To go back to one, close the game and put its contents in the `saves` folder. `vise.log` names each copy.
 - The game's own garages hold 20 cars at most. Pegassi Tower has 118 slots, which the mod adds to the game's data while it runs.
 - Your lots fill before the game's own garages, even when one of those is closer, and the lot with the star comes first. When you
   register a car, or order one that's kept somewhere else, the car you had goes to the first free space there. When you order

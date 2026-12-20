@@ -67,13 +67,17 @@ constexpr Hook kNearest{0x2B23FC0, 15, 0x171C316FB64DDCAAull};  // where it look
 constexpr Hook kEnter{0x2B04760, 12, 0x045AA609D2BDB0DEull}, kLeave{0x2B05CB0, 12, 0x045AA609D2BDB0DEull};
 // Where it works out which places of one of its car parks get a car: when it loads the car park and again later.
 constexpr Hook kFill{0x4EA2E10, 12, 0x0ED301F8B353E546ull};
+// Where it takes one of its few setups for making a saved car, and what makes a setup. 0xA4A03C0: room, +4 how many, +8 the list.
+constexpr Hook kSetup{0x32E8450, 12, 0x11E3366BCBE0F368ull};
+constexpr Hook kMakeSetup{0x32E5EE0, 12, 0x76EE776A51C8D769ull}, kGameMemory{0x4D9C140, 12, 0x5E48B5957A7D6054ull};  // called, not hooked
+constexpr uint32_t kSetups = 0xA4A03C0;
 constexpr Hook kTakeOff{0x25F330, 14, 0x91572CA328BBDECDull};  // called, not hooked
 
 uint8_t* g_base;
 uint8_t* g_rows[4];      // our longer tables
 uint8_t* g_placesWere;   // the game's own places while ours are in
 uint16_t g_placesWereN[2];
-std::atomic<bool> g_ready{false}, g_hooked{false};
+std::atomic<bool> g_ready{false}, g_hooked{false}, g_off{false};  // off: the player has to know, as cars can be lost
 std::atomic<int> g_loads{0};
 constexpr uint32_t kBuild = 1794606036;  // game 1.0.2.1
 std::atomic<bool> g_stop{false};  // the loader has stopped the mod
@@ -179,11 +183,16 @@ bool priceSlots(uint8_t* row) {
     if (!entry) return false;
     List l;
     auto* slots = reinterpret_cast<PriceSlot*>(entry + 0x30);
-    if (!copy(entry, at<void*>(row + 0x20), 0x30) || at<uint32_t>(entry) != kSlotItem || at<uint32_t>(entry + 0x10) != 2 ||
-        !copy(&l.at, entry + 0x18, 8) || !copy(slots, l.at, 2 * sizeof(PriceSlot))) return release(entry), false;
-    int n = 2;
-    for (int i = 0; i < rules::kSpots; i++)
-        if (rules::spotName(i) != slots[0].name && rules::spotName(i) != slots[1].name) slots[n++] = {rules::spotName(i) ^ kSlotItem, rules::spotName(i), 0, 1, {}};
+    if (!copy(entry, at<void*>(row + 0x20), 0x30) || at<uint32_t>(entry) != kSlotItem || !copy(&l.at, entry + 0x18, 8)) return release(entry), false;
+    const uint32_t had = at<uint32_t>(entry + 0x10);  // 2, or more when another mod came first
+    if (had >= static_cast<uint32_t>(rules::kSpots)) return release(entry), true;
+    if (had < 2 || !copy(slots, l.at, had * sizeof(PriceSlot))) return release(entry), false;
+    int n = static_cast<int>(had), missing[rules::kSpots];
+    uint32_t names[rules::kSpots];
+    for (int i = 0; i < n; i++) names[i] = slots[i].name;
+    const int more = rules::missingSlots(names, n, missing);
+    if (more < 0) return release(entry), false;
+    for (int i = 0; i < more; i++) slots[n++] = {rules::spotName(missing[i]) ^ kSlotItem, rules::spotName(missing[i]), 0, 1, {}};
     std::sort(slots, slots + n, [](const PriceSlot& a, const PriceSlot& b) { return a.hash < b.hash; });
     at<uint32_t>(entry + 0x10) = at<uint32_t>(entry + 0x14) = static_cast<uint32_t>(n);
     at<void*>(entry + 0x18) = slots;
@@ -214,6 +223,12 @@ bool carSlots(const uint8_t* rows, int n, uint32_t stride) {
         }
     }
     return g_cars > 0;
+}
+
+// Another mod that adds garages can put its own, shorter list of slots back when both start at the same moment.
+void slotsStill(int i, uint8_t* rows, int n, uint32_t stride) {
+    const int g = i == kItems || i == kPrices ? rules::find(rows, n, stride, kSlotItem, kSlotItem).src : -1;
+    if (g >= 0) i == kPrices ? priceSlots(rows + size_t(g) * stride) : layoutSlots(at<uint8_t*>(rows + size_t(g) * stride + 8));
 }
 
 bool moreSlots(int i, uint8_t* rows, int n, uint32_t stride) {
@@ -255,7 +270,7 @@ bool add(int i) {
     rules::Place p;
     for (const lots::Lot& lot : kAll) there += (p = rules::find(a, n[0], t.stride, t.like, lot.*t.ours)).present;
     const bool tower = rules::find(a, n[0], t.stride, t.like, kAll[kTower].*t.ours).present;
-    if (there == kLots) return release(a), g_rows[i] = rows, true;
+    if (there == kLots) return release(a), slotsStill(i, rows, n[0], t.stride), g_rows[i] = rows, true;  // or another mod made the table longer still
     if (!p.sorted || p.src < 0 || n[0] < t.expect)  // still loading, or not the table we know
         return release(a), no(!p.sorted ? "not in order" : p.src < 0 ? "without the garage ours is made from" : "shorter than the game's own");
 
@@ -307,6 +322,7 @@ void* hkBuild(void* a, void* b, void* c, void* d) {
     copy(&before, g_base + kList + 8, 2);
     if (!ours(kPlaces)) add(kPlaces);
     void* r = o_build(a, b, c, d);
+    if (!ours(kPlaces)) add(kPlaces);  // another mod behind ours has just put its places in: the table with both is ours too
     copy(&after, g_base + kList + 8, 2);
     if (before != after) g_loads++;
     return r;
@@ -588,6 +604,48 @@ bool untouched(const Hook& h) {
     uint8_t b[16];
     return copy(b, g_base + h.at, h.len) && rules::checksum(b, h.len) == h.sum;
 }
+bool free(const Hook& h) { return untouched(h) || host::linkable(h.at); }
+
+// The game makes a stored car with one of 8 setups, and a lot's cars all at once: those that find none are left out until the player comes
+// back. So there are as many as the largest lot has spaces, and some for the game. Found by hardworkingdick (GitHub issue 1).
+uint32_t* (*o_setup)(uint32_t*, uint32_t, void*, uint32_t);
+void moreSetups() {
+    constexpr uint32_t kWanted = 128;
+    uint8_t* list = at<uint8_t*>(g_base + kSetups + 8);
+    const uint32_t had = at<uint32_t>(g_base + kSetups + 4);
+    if (!list || !had || had >= kWanted) return;
+    auto* longer = reinterpret_cast<uint8_t* (*)(uint32_t, size_t)>(g_base + kGameMemory.at)(16, size_t{kWanted} * 16);  // the game's, as it may free it
+    if (!longer) return;
+    memset(longer, 0, size_t{kWanted} * 16);
+    memcpy(longer, list, size_t{had} * 16);
+    uint32_t n = had;
+    for (; n < kWanted; n++) {
+        uint8_t* setup = reinterpret_cast<uint8_t* (*)(uint32_t)>(g_base + kMakeSetup.at)(0x56470000u + n);
+        if (!setup) break;
+        memcpy(longer + size_t{n} * 16, &setup, 8);
+    }
+    at<uint8_t*>(g_base + kSetups + 8) = longer;  // the old list stays: the game may be in it
+    at<uint32_t>(g_base + kSetups) = at<uint32_t>(g_base + kSetups + 4) = n;
+    game::logf("the game can make %u stored cars at once now, instead of %u", n, had);
+}
+uint32_t* hkSetup(uint32_t* out, uint32_t a, void* b, uint32_t c) {  // on the thread that also gives them back
+    static bool once = false;
+    if (!once) once = true, moreSetups();
+    return o_setup(out, a, b, c);
+}
+
+// Parq (vise-parq) hooks the same functions and gives up when one is taken, and the cars in its garages are lost at the next save. Ours can
+// go in front of its hooks, so it goes first. Its last one is where the game builds its property list.
+bool letParqGoFirst() {
+    WIN32_FIND_DATAW f;
+    const HANDLE h = FindFirstFileW((settings::folder() + L"\\vise-parq-garage*.asi").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    FindClose(h);
+    for (int i = 0; i < 1000 && !g_stop && untouched(kBuildList); i++) Sleep(10);
+    if (untouched(kBuildList)) return game::logf("Parq is installed but did not start its garages"), false;
+    return true;
+}
+
 bool isOwned(int lot) { return g_owned[lot]; }
 void makeFirst(int lot) {
     lots::Settings s = settings::now();
@@ -598,8 +656,8 @@ void makeFirst(int lot) {
 
 bool hook() {
     // After a reload the older copy's hooks may still be there for a moment. Longer than that: another mod has them.
-    auto clean = [] { return untouched(kBuildList) && untouched(kFreePlaces) && g_base[kExitPlaces] != 0xE9 && untouched(kFindPlace) &&
-                                untouched(kFreeSpots) && untouched(kNearest) && untouched(kPickSpot) && untouched(kNoteTaken) && untouched(kEnter) && untouched(kLeave) && untouched(kFill); };
+    auto clean = [] { return free(kBuildList) && free(kFreePlaces) && (g_base[kExitPlaces] != 0xE9 || host::linkable(kExitPlaces)) && free(kFindPlace) &&
+                                free(kFreeSpots) && free(kNearest) && free(kPickSpot) && free(kNoteTaken) && free(kEnter) && free(kLeave) && free(kFill); };
     for (int i = 0; i < 300 && !clean(); i++) Sleep(10);
     if (!clean()) return false;
     if (untouched(kTakeOff)) g_takeOff = reinterpret_cast<bool (*)(uint8_t*)>(g_base + kTakeOff.at);
@@ -620,6 +678,8 @@ bool hook() {
             host::unhook();
             return false;
         }
+    if (!free(kSetup) || !untouched(kMakeSetup) || !untouched(kGameMemory)) game::logf("only 8 stored cars can be put out at once: the game's code for it is not what was expected");
+    else if (const char* why = host::hook(kSetup.at, p(&hkSetup), reinterpret_cast<void**>(&o_setup))) game::logf("only 8 stored cars can be put out at once: %s", why);
     if (const char* why = names::add(g_base)) game::logf("the lots have no names in the realty app: %s", why);
     if (const char* why = icons::answer(g_base)) game::logf("the app's buttons don't work for the lots: %s", why);
     else if (const char* no = icons::onMap(g_base)) game::logf("the map can't go to the lots: %s", no);
@@ -658,7 +718,10 @@ DWORD WINAPI keepRows(void* module) {
     settings::load(module);
     while (!ended() && !(g_base = host::gameBase())) Sleep(10);
     if (g_base && host::gameBuild() == kBuild) {
+        const bool parq = letParqGoFirst();
         g_hooked = hook();
+        g_off = !g_hooked;
+        if (g_hooked && parq) game::logf("Parq is here too: ours is in front of its hooks");
         if (!g_hooked) game::logf("another copy or mod is using the same game code, so the garage is off");
         ULONGLONG waiting = GetTickCount64(), told = 0;  // since when, and when the log last said why
         int turned = settings::now().noseIn != 0;
@@ -673,9 +736,10 @@ DWORD WINAPI keepRows(void* module) {
             if (const int in = settings::now().noseIn != 0; in != turned && ours(kPlaces)) turnSpaces(in != 0), turned = in;
             g_ready = all;
             const ULONGLONG now = GetTickCount64();
-            if (all) waiting = now, told = 0;
+            if (all) waiting = now, told = 0, g_off = false;
             else if (now - waiting > 60000 && (!told || now - told > 300000)) {
                 told = now;
+                g_off = true;
                 for (int i = 0; i < kPlaces; i++)
                     if (!ours(i)) game::logf("the garage is off for now: the game's table of %s can't be used: %s (%d rows, the game's own has %d)", kTables[i].name, g_why[i] ? g_why[i] : "?", g_count[i], kTables[i].expect);
             }
@@ -894,13 +958,22 @@ void stop() {
     WaitForSingleObject(g_keeper, 2000);  // it takes our places out: before a newer copy puts its own in
     CloseHandle(g_keeper);
     g_keeper = nullptr;
+    host::unlink();
 }
 
 bool owned(int lot) { return ownsLot(lot); }
 bool give(int lot) { return ownsLot(lot) || giveLot(lot); }
 
 void script() {
-    while (!g_ready || !g_hooked) family::keep(), host::wait(0);
+    for (bool told = false; !g_ready || !g_hooked; host::wait(0)) {
+        family::keep();
+        if (told || !g_off) continue;
+        uint64_t half = 0;
+        const uint64_t player = call(0x6471F11FF69D8A77ull, {}, &half);          // PLAYER_PED_ID
+        if (!(call(0xD1F0E9882BD42914ull, {player, half}) & 0xFF)) continue;  // DOES_ENTITY_EXIST
+        told = true;
+        host::notify("The garage is off. Cars parked in your lots are lost if the game saves now. Close the game without saving; vise.log says why.");
+    }
     if (g_cars) game::logf("%d spots; %d kinds of cars fit in them", rules::kSpots, g_cars);
     if (!ours(kPlaces)) add(kPlaces);  // a hot reload mid-game: the older copy took ours out
     lots::HomeGate gate;

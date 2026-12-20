@@ -21,6 +21,9 @@ constexpr int kGameSlots = 20;  // the slots for cars the game has
 // needs room for n + kSpots; the new length comes back, or 0 when ours are in already.
 bool fitsCars(const uint32_t* list, int n);
 int addSlots(const uint32_t* list, int n, uint32_t* out);
+// A garage's list of slots may already be longer than the game's 2, when another mod that adds garages came first. Which of ours are not
+// among those n names: their numbers go in out (room for kSpots), how many comes back. -1: a name that is no slot for a car.
+int missingSlots(const uint32_t* names, int n, int* out);
 
 // The game copies a garage's spots into lists with room for 15 and never checks, so ours go through it in parts.
 // f(first, count) per part; it returns false to stop, and so does this.

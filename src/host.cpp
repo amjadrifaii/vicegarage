@@ -1,4 +1,5 @@
 #include "host.h"
+#include <windows.h>
 #include <atomic>
 #include <cstddef>
 #include <cstdio>
@@ -31,6 +32,37 @@ vise_status_t invoke(const vise_host_api_v1* a, uint64_t id, const uint64_t* arg
     if (gave) *gave = s == VISE_OK ? c.returns[0] : 0;
     if (second) *second = s == VISE_OK ? c.returns[1] : 0;
     return s;
+}
+
+// VISE's hook: the function starts with a jump to a stub, and the stub jumps to where an 8-byte slot says. Nothing else is taken for one.
+struct Link { volatile LONG64* slot; LONG64 was, ours; };
+Link g_links[32];
+int g_linkCount = 0;
+bool readable(const void* p, size_t n, bool writable) {
+    MEMORY_BASIC_INFORMATION m;
+    if (!VirtualQuery(p, &m, sizeof(m)) || m.State != MEM_COMMIT || (m.Protect & PAGE_GUARD)) return false;
+    if (static_cast<const uint8_t*>(p) + n > static_cast<const uint8_t*>(m.BaseAddress) + m.RegionSize) return false;
+    return (m.Protect & (writable ? PAGE_READWRITE | PAGE_EXECUTE_READWRITE : PAGE_READONLY | PAGE_READWRITE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE)) != 0;
+}
+volatile LONG64* slotAt(uint32_t rva) {
+    const uint8_t* f = g_base + rva;
+    int32_t to;
+    if (!g_base || !readable(f, 5, false) || f[0] != 0xE9) return nullptr;
+    memcpy(&to, f + 1, 4);
+    const uint8_t* stub = f + 5 + to;
+    if (!readable(stub, 6, false) || stub[0] != 0xFF || stub[1] != 0x25) return nullptr;
+    memcpy(&to, stub + 2, 4);
+    const uint8_t* slot = stub + 6 + to;
+    if ((reinterpret_cast<uintptr_t>(slot) & 7) || !readable(slot, 8, true)) return nullptr;
+    // Not an older copy of this mod, which is about to go.
+    HMODULE m = nullptr;
+    wchar_t name[MAX_PATH] = L"";
+    void* there = *reinterpret_cast<void* const*>(slot);
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(there), &m)) return nullptr;
+    GetModuleFileNameW(m, name, MAX_PATH);
+    const wchar_t* file = wcsrchr(name, L'\\');
+    if (!file || !_wcsnicmp(file + 1, L"ViceGarage.", 11)) return nullptr;
+    return reinterpret_cast<volatile LONG64*>(const_cast<uint8_t*>(slot));
 }
 
 void VISE_CALL run(void* f) { reinterpret_cast<void (*)()>(f)(); }
@@ -112,12 +144,30 @@ const char* hook(uint32_t rva, void* ours, void** was) {
     vise_hook_desc_v1 d{};
     d.size = sizeof(d), d.target_rva = rva, d.detour = ours, d.original = was;
     const vise_status_t s = a->register_hook(a->ctx, &d, &g_hooks[g_hookCount]);
+    if (s == VISE_ERR_ALREADY_REGISTERED && g_linkCount < static_cast<int>(sizeof(g_links) / sizeof(g_links[0])))
+        if (volatile LONG64* slot = slotAt(rva)) {
+            const LONG64 there = *slot, mine = static_cast<LONG64>(reinterpret_cast<uintptr_t>(ours));
+            *was = reinterpret_cast<void*>(static_cast<uintptr_t>(there));  // before ours can be called
+            if (InterlockedCompareExchange64(slot, mine, there) != there) return "another mod is changing it";
+            g_links[g_linkCount++] = {slot, there, mine};
+            return nullptr;
+        }
     if (s != VISE_OK) return vise_status_name(s);
     g_hookCount++;
     return nullptr;
 }
 
+bool linkable(uint32_t rva) { return slotAt(rva) != nullptr; }
+
+void unlink() {
+    while (g_linkCount) {
+        const Link& l = g_links[--g_linkCount];
+        InterlockedCompareExchange64(l.slot, l.was, l.ours);  // not when yet another is in front of ours, or the other mod's hook is gone
+    }
+}
+
 void unhook() {
+    unlink();
     const vise_host_api_v1* a = g_api;
     while (a && g_hookCount) a->unregister_hook(a->ctx, g_hooks[--g_hookCount]);
 }

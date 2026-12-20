@@ -59,7 +59,7 @@ namespace {
 SRWLOCK g_lock = SRWLOCK_INIT;
 lots::Settings g_now = lots::defaults();
 bool g_changed = false;
-std::wstring g_file;
+std::wstring g_file, g_folder;
 }  // namespace
 
 void load(void* module) {
@@ -69,6 +69,7 @@ void load(void* module) {
     folder.resize(folder.find_last_of(L'\\'));
     const std::wstring hot = L"\\.vise-hot";  // VISE runs a copy of the plugin out of a folder below its plugins folder
     if (folder.size() > hot.size() && !_wcsicmp(folder.c_str() + folder.size() - hot.size(), hot.c_str())) folder.resize(folder.size() - hot.size());
+    g_folder = folder;
     g_file = folder + L"\\ViceGarage.ini";
     FILE* f = nullptr;
     if (_wfopen_s(&f, g_file.c_str(), L"rb") || !f) return;
@@ -80,6 +81,8 @@ void load(void* module) {
     g_now = s;
     ReleaseSRWLockExclusive(&g_lock);
 }
+
+const std::wstring& folder() { return g_folder; }
 
 lots::Settings now() {
     AcquireSRWLockShared(&g_lock);

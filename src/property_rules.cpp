@@ -93,4 +93,18 @@ bool Settled::ask(uint64_t nowMs, uint64_t rows, int count, int known) {
     return count > known && nowMs >= next_;
 }
 
+int missingSlots(const uint32_t* names, int n, int* out) {
+    bool there[kSpots] = {};
+    for (int k = 0; k < n; k++) {
+        int i = 0;
+        while (i < kSpots && spotName(i) != names[k]) i++;
+        if (i == kSpots) return -1;
+        there[i] = true;
+    }
+    int m = 0;
+    for (int i = 0; i < kSpots; i++)
+        if (!there[i]) out[m++] = i;
+    return m;
+}
+
 }  // namespace rules

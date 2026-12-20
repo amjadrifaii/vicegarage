@@ -20,6 +20,7 @@ std::string write(const Settings&);
 
 namespace settings {
 void load(void* module);  // once, at the start
+const std::wstring& folder();  // the plugins folder, once loaded
 lots::Settings now();     // from any thread
 void set(const lots::Settings&);
 void save();              // when something changed. Touches the disk: from the mod's own thread only
