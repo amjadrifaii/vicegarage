@@ -80,7 +80,7 @@ constexpr Hook kAbout[] = {{0x3CD2080, 16, 0x27A4359B9BD3264ull},    // the type
                            {0x4509C50, 16, 0x5396FA73D4C9C8AEull},   // how it is shown
                            {0x3CD3380, 16, 0x53B21A73D4E0C6C6ull},   // its special type
                            {0x4509BF0, 16, 0x53A7F873D4D8387Bull}};  // its category
-constexpr int kAbouts = sizeof(kAbout) / sizeof(kAbout[0]);
+constexpr int kAbouts = sizeof(kAbout) / sizeof(kAbout[0]), kShown = 2;
 Native o_about[kAbouts];
 template <int I> void hkAbout(Call* c) {
     if (c->argc < 1 || c->argc > 4 || lots::byPlace(static_cast<uint32_t>(c->args[0])) < 0) return o_about[I](c);
@@ -89,8 +89,27 @@ template <int I> void hkAbout(Call* c) {
     args[0] = kGameGarage;
     Call ours{args, c->ret, c->argc, c->retc};
     o_about[I](&ours);
+    if (I != kShown || c->argc < 3) return;
+    uint32_t shown[3];  // the third is the text of its name: a place's own id
+    uint32_t* const out = reinterpret_cast<uint32_t*>(args[2]);
+    if (rows::copy(shown, out, sizeof(shown)) && shown[2] == kGameGarage) out[2] = static_cast<uint32_t>(c->args[0]);
 }
 constexpr Native kOurs[kAbouts] = {&hkAbout<0>, &hkAbout<1>, &hkAbout<2>, &hkAbout<3>, &hkAbout<4>};
+
+// The way from a place up to the top of the map's groups, the place itself first: the map opens the groups on it one by one.
+// Ours are in no group, so theirs is the way of one of the game's garages, with our place at its start.
+struct Path { uint32_t room, count; uint32_t* at; };
+static_assert(sizeof(Path) == 0x10);
+constexpr Hook kPath{0x2B12EE0, 16, 0xC56A17BD3CE11589ull};
+bool (*o_path)(const uint32_t* place, Path* out);
+bool hkPath(const uint32_t* place, Path* out) {  // one caller: the native the map's script asks
+    const int lot = lots::byPlace(*place);
+    if (lot < 0 || !g_made[lot].id) return o_path(place, out);
+    const uint32_t ours = *place;
+    const bool r = o_path(&kGameGarage, out);
+    if (out->count && out->at) out->at[0] = ours;
+    return r;
+}
 
 bool untouched(uint8_t* gameBase, const Hook& h) {
     uint8_t code[16];
@@ -100,12 +119,13 @@ bool untouched(uint8_t* gameBase, const Hook& h) {
 }  // namespace
 
 const char* onMap(uint8_t* gameBase) {
-    bool clean = untouched(gameBase, kEntries);
+    bool clean = untouched(gameBase, kEntries) && untouched(gameBase, kPath);
     for (const Hook& h : kAbout) clean &= untouched(gameBase, h);
     if (!clean) return "another mod uses the same game code";
     for (int i = 0; i < kAbouts; i++)
         if (const char* why = host::hook(kAbout[i].at, reinterpret_cast<void*>(kOurs[i]), reinterpret_cast<void**>(&o_about[i]))) return why;
-    return host::hook(kEntries.at, reinterpret_cast<void*>(&hkEntries), reinterpret_cast<void**>(&o_entries));  // last: ours are in only when the rest is
+    if (const char* why = host::hook(kEntries.at, reinterpret_cast<void*>(&hkEntries), reinterpret_cast<void**>(&o_entries))) return why;
+    return host::hook(kPath.at, reinterpret_cast<void*>(&hkPath), reinterpret_cast<void**>(&o_path));  // last: the map looks for ours only when the rest is in
 }
 
 const char* answer(uint8_t* gameBase) {
