@@ -45,7 +45,7 @@ The pause menu has a **ViceGarage** page:
 
 <p align="center"><img src="images/menu.jpg" width="800" alt="The ViceGarage page in the pause menu"></p>
 
-<p align="center"><img src="images/parking-direction.jpg" width="800" alt="The same two cars parked nose out and nose in"></p>
+<p align="center"><img src="images/parking-direction.jpg" width="800" alt="The same car parked nose out and nose in"></p>
 
 <p align="center"><img src="images/stored-vehicles.jpg" width="480" alt="The game's register screen: 3/121 stored vehicles"><br>The count when you register a car, with the 118 new spots in it.</p>
 
