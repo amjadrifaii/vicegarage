@@ -78,6 +78,9 @@ bool atSpaces(int lot, float x, float y, bool before);
 // handicap space between those of home 3's lot, where no car of the player's goes either. Not the tower's: that is a car park of its own.
 inline constexpr Bay kHandicap{-406.159f, 1270.867f, 10.120f, 0};
 int lotOfSpace(float x, float y, float z);
+// Whether two records of the realty app's list are of one kind, by what they start with: the address of their kind. Where that lies
+// changes with every load of a save, so no particular one can be asked for.
+constexpr bool sameKind(uint64_t one, uint64_t other) { return one == other && !(one & 7) && one >= 0x10000 && one < 1ull << 47; }
 // Whether a car park with its middle there can have such spaces.
 bool mayHoldSpaces(float x, float y);
 

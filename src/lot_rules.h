@@ -12,11 +12,13 @@ int homeReached(const bool (&ownsHome)[6]);
 // loading the game still lists the homes of the save before.
 class HomeGate {
 public:
-    void saveLoaded() { since_ = 0; }
+    void saveLoaded() { since_ = 0, settled_ = false; }
     int ask(uint64_t nowMs, bool playing, int home);
+    bool settled() const { return settled_; }  // whether the last answer is certain, also when it was 0: none of the homes with a lot
 private:
     uint64_t since_ = 0;
     int home_ = 0;
+    bool settled_ = false;
 };
 // A lot is for sale from its own home on, also after the story has taken that home away again.
 bool onSale(int lot, int home);

@@ -15,7 +15,8 @@ int homeReached(const bool (&ownsHome)[6]) {
 int HomeGate::ask(uint64_t nowMs, bool playing, int home) {
     if (!playing) since_ = 0;
     else if (!since_ || home != home_) since_ = nowMs, home_ = home;
-    return since_ && nowMs - since_ >= 3000 ? home_ : 0;
+    settled_ = since_ && nowMs - since_ >= 3000;
+    return settled_ ? home_ : 0;
 }
 
 static float toSpaces(int lot, float x, float y) {

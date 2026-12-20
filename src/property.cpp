@@ -888,6 +888,7 @@ void script() {
     at.goOn();
     int loads = g_loads, had = -1, homeWas = 0;
     ULONGLONG look = 0;
+    ULONGLONG paintAgain = 0;  // when a picture may be tried again that VISE didn't take
     int starred[kLots] = {-1, -1, -1, -1};  // whether each lot's picture has the star
     for (;; host::wait(0)) {
         family::keep();
@@ -911,6 +912,8 @@ void script() {
         const bool playing = (call(0xD1F0E9882BD42914ull, {player, half}) & 0xFF) != 0 && ours(kPlaces);  // DOES_ENTITY_EXIST
         const Listed l = playing ? listed() : Listed{};
         const int home = gate.ask(now, playing, l.home);
+        const bool sure = gate.settled();  // until then the game may still say what was owned in the save before
+        if (!sure) had = -1;
         for (int g = 0; g < kLots; g++) {
             const bool was = g_owned[g];
             g_owned[g] = playing && ownsLot(g);
@@ -925,7 +928,7 @@ void script() {
             g_keep[g] = !playing || g_owned[g];
         }
         for (int g = 0; g < kLots; g++)
-            menu::set(g, !playing || !home ? menu::State::unknown : g_owned[g] ? menu::State::owned : lots::onSale(g, home) ? menu::State::forSale : menu::State::notYet);
+            menu::set(g, !sure ? menu::State::unknown : g_owned[g] ? menu::State::owned : lots::onSale(g, home) ? menu::State::forSale : menu::State::notYet);
         if (!playing) continue;
         for (int g = 0; g < kLots; g++)
             if (menu::wanted(g)) {  // for free, from the menu
@@ -934,7 +937,7 @@ void script() {
                 look = 0;
                 break;
             }
-        if (const int has = ownedCount(); has != had) {
+        if (const int has = ownedCount(); sure && has != had) {
             had = has;
             game::logf("%d of %d lots owned, %d known to the game", has, kLots, l.known);
             for (int g = 0; g < kLots; g++)
@@ -948,13 +951,14 @@ void script() {
         for (int g = 0; g < kLots; g++) owned[g] = g_owned[g];
         const lots::Order order = settings::now().order;
         for (int g = 0; g < kLots; g++)
-            if (const int star = lots::rankOf(order, owned, g) == 1; star != starred[g]) {
+            if (const int star = lots::rankOf(order, owned, g) == 1; star != starred[g] && now >= paintAgain) {
                 if (pictures::show(g, star != 0)) starred[g] = star, realty::pictureChanged();
+                else paintAgain = now + 30000;
                 break;  // one at a time: it takes a moment
             }
         for (int g = 0; g < kLots; g++) icons::keep(g, home ? lots::iconFor(g_owned[g], lots::onSale(g, home)) : lots::iconFor(g_owned[g], false));
         for (int g = 0; g < kLots; g++)
-            if ((lots::onSale(g, home) || g_owned[g]) && listing::unlocked(g) == 0) {  // one got for free is in the app too
+            if (sure && (lots::onSale(g, home) || g_owned[g]) && listing::unlocked(g) == 0) {  // one got for free is in the app too
                 listing::unlock(g);
                 game::logf("the lot by home %d is now in the app: %s", kAll[g].home, listing::unlocked(g) == 1 ? "yes" : "NO");
             }

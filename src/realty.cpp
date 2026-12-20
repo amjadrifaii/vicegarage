@@ -27,10 +27,10 @@ Native o_buy;
 void (*o_field)(uint8_t* field);
 bool (*o_message)(uint32_t channel, uint32_t* out);
 
-constexpr uint32_t kRecord = 0xFC99FFB8;  // what a record of the app's list starts with
 constexpr uint32_t kPlace = 0x18, kPicture = 0x48, kRecordSize = 0x80;
 constexpr uint32_t kList = 0x38, kLinesOpen = 0x60, kBuyShown = 0x61;  // of the app itself
 constexpr uint32_t kRoom = 64;
+constexpr ULONGLONG kOpening = 2000;  // ms after a property was selected in which its lines open
 constexpr ULONGLONG kSamePress = 100;  // ms; both messages come within a frame or two
 constexpr uint32_t kSelected = 0xB841988C, kProperties = 0x45021B6F, kBuyLine = 0x7AD19407, kFocus = 0x984750E7, kPhone = 0xC44A10D7;  // a message of the phone's screen: what happened, which one, in which list
 
@@ -38,17 +38,21 @@ bool (*g_isOwned)(int);
 void (*g_first)(int);
 std::atomic<uint8_t*> g_app{nullptr};  // what the app keeps its state in
 std::atomic<int> g_pick{-1};      // the number of the property the player selected last
+std::atomic<ULONGLONG> g_pickedAt{0};
 std::atomic<int> g_open{-1};      // the owned lot whose lines are open
 
 std::atomic<bool> g_fresh{false};  // a lot has another picture
 
 // The record of that number in the app's list, copied to w. Null when this isn't a list of the realty app's.
 uint8_t* recordOf(uint8_t* list, uint32_t i, uint32_t (&w)[kRecordSize / 4]) {
-    uint8_t *d = nullptr, *e = nullptr, *r = nullptr;
+    uint8_t *d = nullptr, *e = nullptr, *r = nullptr, *first = nullptr;
     uint32_t n = 0;
+    uint64_t kind = 0, mine = 0;
     const bool is = list && rows::copy(&d, list + 8, 8) && d && rows::copy(&n, d + 0x18, 4) && n <= kRoom && i < n &&
-                    rows::copy(&e, d + 0x28 + 8 * i, 8) && e && rows::copy(&r, e + 8, 8) && r && rows::copy(w, r, sizeof(w)) && w[0] == kRecord;
-    return is ? r : nullptr;
+                    rows::copy(&e, d + 0x28 + 8 * i, 8) && e && rows::copy(&r, e + 8, 8) && r && rows::copy(w, r, sizeof(w)) &&
+                    rows::copy(&e, d + 0x28, 8) && e && rows::copy(&first, e + 8, 8) && first && rows::copy(&kind, first, 8);
+    memcpy(&mine, w, 8);
+    return is && lots::sameKind(kind, mine) ? r : nullptr;
 }
 uint32_t placeOf(uint8_t* list, uint32_t i) {
     uint32_t w[kRecordSize / 4];
@@ -70,12 +74,14 @@ void showPictures() {  // from the app's script, as when it changes a picture it
 void hkField(uint8_t* field) {
     const int pick = g_pick;
     uint8_t shown[2], *list = nullptr;
-    if (pick >= 0 && (reinterpret_cast<uintptr_t>(field) & 7) == (kBuyShown & 7) && rows::copy(shown, field - 1, 2) && rows::copy(&list, field - kBuyShown + kList, 8)) {
-        if (const uint32_t place = placeOf(list, pick)) {
-            const int lot = lots::byPlace(place);
+    if (pick >= 0 && (reinterpret_cast<uintptr_t>(field) & 7) == (kBuyShown & 7) && (field - kBuyShown == g_app || GetTickCount64() - g_pickedAt < kOpening) && rows::copy(shown, field - 1, 2) && rows::copy(&list, field - kBuyShown + kList, 8)) {
+        uint8_t* const app = field - kBuyShown;
+        if (const int lot = lots::byPlace(placeOf(list, pick)); lot >= 0) {  // a lot's own number: no other list has it there
             const uint8_t yes = 1;
-            if (uint8_t* app = field - kBuyShown; g_app.exchange(app) != app) game::logf("the realty app is at %p", static_cast<void*>(app));
-            g_open = shown[0] == 1 && shown[1] <= 1 && lot >= 0 && g_isOwned(lot) && rows::copy(field, &yes, 1) ? lot : -1;
+            if (g_app.exchange(app) != app) game::logf("the realty app is at %p", static_cast<void*>(app));
+            g_open = shown[0] == 1 && shown[1] <= 1 && g_isOwned(lot) && rows::copy(field, &yes, 1) ? lot : -1;
+        } else if (app == g_app) {
+            g_open = -1;
         }
     }
     o_field(field);
@@ -99,6 +105,8 @@ bool hkMessage(uint32_t channel, uint32_t* out) {
     const bool second = m[2] == kProperties && g_pick == static_cast<int>(m[1]) && GetTickCount64() - pressed < kSamePress;
     if (m[2] == kProperties && !second) {
         g_pick = m[1] < kRoom ? static_cast<int>(m[1]) : -1;
+        g_pickedAt = GetTickCount64();
+        g_open = -1;  // its lines say for themselves
         return r;
     }
     const int lot = pickedLot();
