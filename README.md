@@ -35,15 +35,19 @@ The lots are on the map too, with the cars you keep there and how many spaces ar
 
 <p align="center"><img src="images/lots-on-the-map.jpg" width="800" alt="The map with all four lots in the list"></p>
 
-## In the pause menu
+## The ViceGarage app
 
-The pause menu has a **ViceGarage** page:
+Your phone has a **ViceGarage** app, shared by the mods of the suite, one tab each. On the Garage tab:
 
-- The price of each lot, from $0 to $10,000,000.
-- Select a lot to get it for free, if you don't want to pay.
+- The price of each lot, from $0 to $10,000,000, as a slider.
+- Select a lot to get it for free, if you don't want to pay, or get all of them at once.
 - Which way your cars are parked: nose out or nose in.
+- Where the cars you put away go: your lots first, or the nearest garage with room, yours or the game's.
 
-<p align="center"><img src="images/menu.jpg" width="800" alt="The ViceGarage page in the pause menu"></p>
+<p align="center"><img src="images/app.jpg" width="800" alt="The ViceGarage app on the phone: prices, parking direction and where cars go"></p>
+
+The app needs the menu kit that VISE's installer puts in its `scripts` folder (see below). Without it, the lots work as always and
+the app tells you what is missing.
 
 <p align="center"><img src="images/parking-direction.jpg" width="800" alt="The same car parked nose out and nose in"></p>
 
@@ -65,16 +69,16 @@ together. More are on the way.
 
 ## Requires VISE
 
-**This mod does not run without [VISE](https://github.com/letilav0/VISE), version 0.8.0 or later.** VISE is a separate, free
+**This mod does not run without [VISE](https://github.com/letilav0/VISE), version 0.9.1 or later.** VISE is a separate, free
 project that loads mods into the game. Download it from the [VISE releases page](https://github.com/letilav0/VISE/releases)
-and install it first.
+and install it first, **with its own installer**: the ViceGarage app uses the menu kit and the script runner it installs.
 
 Versions of this mod up to 0.1.1 were made for ViceHook. From 0.2.0 on it is a VISE plugin and no longer works with ViceHook.
 
 Offline story mode only. This repo contains no game files.
 
 The lots you own, your cars and their spaces are all kept in the game's own save, so a backup of your saves is all you need. Prices,
-the priority and the way cars are parked are the same for all your saves. They are in `ViceGarage.ini`, next to the mod.
+the priority, the way cars are parked and where they go are the same for all your saves. They are in `ViceGarage.ini`, next to the mod.
 
 ## Before you install
 
@@ -89,7 +93,10 @@ the priority and the way cars are parked are the same for all your saves. They a
 - The game's own garages hold 20 cars at most. Pegassi Tower has 118 slots, which the mod adds to the game's data while it runs.
 - The game itself only has room for 40 registered cars in total, counting both characters' cars and the ones in use. One more was
   never made. From 0.3.2 on, the mod raises that to 400 while it runs.
-- Your lots fill before the game's own garages, even when one of those is closer, and the lot with the star comes first. When you
+- The game's delivery app had room for only 32 entries in one of its lists, which crashed it with many cars. From 0.4.0 on, the
+  mod raises that to 512 while it runs.
+- Your lots fill before the game's own garages, even when one of those is closer, and the lot with the star comes first. If you'd
+  rather have your cars go to the nearest garage with room, as in the game without the mod, choose that in the app. When you
   register a car, or order one that's kept somewhere else, the car you had goes to the first free space there. When you order
   a car that's kept in a lot, the one you had takes its space. The game's delivery app doesn't say where each car is parked.
 - Your cars are put out as you arrive at a lot from a distance, as in the game's own garages.
@@ -99,12 +106,13 @@ the priority and the way cars are parked are the same for all your saves. They a
 
 ## Install
 
-1. **Required:** install [VISE](https://github.com/letilav0/VISE/releases). It goes in the folder of the program that runs
+1. **Required:** install [VISE](https://github.com/letilav0/VISE/releases) 0.9.1 or later, with its own installer. It goes in the folder of the program that runs
    the game, and makes a `plugins` folder there.
 2. Download the zip from this repo's [Releases](https://github.com/vicegarage/vicegarage/releases) page and copy
    `ViceGarage.asi` into that `plugins` folder. You can also build it yourself (below).
 3. If you had ViceGarage 0.1.1 in a ViceHook mods folder, delete that copy. Your garage and the cars in it carry over.
-4. Start the game and load your story save. The lots are in the realty app on your phone once you have reached their home.
+4. Start the game and load your story save. The lots are in the realty app on your phone once you have reached their home, and
+   the settings are in the ViceGarage app.
 
 If nothing happens, look for the lines that start with `ViceGarage:` in `vise.log`, next to `vise_core.dll`.
 
