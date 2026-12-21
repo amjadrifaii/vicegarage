@@ -753,12 +753,14 @@ void widerAppLists() {
 }
 
 // Parq (vise-parq) hooks the same functions and gives up when one is taken, and the cars in its garages are lost at the next save. Ours can
-// go in front of its hooks, so it goes first. Its last one is where the game builds its property list.
+// go in front of its hooks, so it goes first. Its last one is where the game builds its property list. Its plugin is loose in VISE's
+// plugins folder, or in its VISE package (VISE 0.9.5): packages beside the scripts folder, in VISE's own folder (where vise_core.dll is),
+// loaded right after the loose plugins.
 bool letParqGoFirst() {
-    WIN32_FIND_DATAW f;
-    const HANDLE h = FindFirstFileW((settings::folder() + L"\\vise-parq-garage*.asi").c_str(), &f);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    FindClose(h);
+    wchar_t vise[MAX_PATH] = L"";
+    if (const HMODULE core = GetModuleHandleW(L"vise_core.dll"); !core || !GetModuleFileNameW(core, vise, MAX_PATH)) vise[0] = 0;
+    if (wchar_t* cut = wcsrchr(vise, L'\\')) *cut = 0;
+    if (!rules::parqInstalled(settings::folder(), vise[0] ? std::filesystem::path(vise) / L"packages" : std::filesystem::path())) return false;
     for (int i = 0; i < 1000 && !g_stop && untouched(kBuildList); i++) Sleep(10);
     if (untouched(kBuildList)) return game::logf("Parq is installed but did not start its garages"), false;
     return true;

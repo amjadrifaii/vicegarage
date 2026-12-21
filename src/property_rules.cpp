@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <cwctype>
 
 namespace rules {
 
@@ -112,6 +113,23 @@ int missingSlots(const uint32_t* names, int n, int* out) {
     for (int i = 0; i < kSpots; i++)
         if (!there[i]) out[m++] = i;
     return m;
+}
+
+static bool parqIn(const std::filesystem::path& folder) {
+    std::error_code e;
+    for (std::filesystem::directory_iterator it(folder, e), end; !e && it != end; it.increment(e)) {
+        std::wstring n = it->path().filename().wstring();
+        for (wchar_t& ch : n) ch = static_cast<wchar_t>(std::towlower(ch));
+        if (n.rfind(L"vise-parq-garage", 0) == 0 && n.size() > 4 && n.compare(n.size() - 4, 4, L".asi") == 0 && it->is_regular_file(e)) return true;
+    }
+    return false;
+}
+bool parqInstalled(const std::filesystem::path& plugins, const std::filesystem::path& packages) {
+    if (parqIn(plugins)) return true;
+    std::error_code e;
+    for (std::filesystem::directory_iterator it(packages, e), end; !e && it != end; it.increment(e))
+        if (it->path().filename().wstring().rfind(L".", 0) != 0 && it->is_directory(e) && parqIn(it->path() / L"plugins")) return true;
+    return false;
 }
 
 }  // namespace rules

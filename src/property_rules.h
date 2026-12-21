@@ -1,5 +1,6 @@
 // The parts of property.cpp that need no game: rows in sorted tables, and lists of spots.
 #pragma once
+#include <filesystem>
 #include <cstddef>
 #include <cstdint>
 
@@ -50,6 +51,10 @@ struct SizeNode { uint32_t name, size; SizeNode* next; };
 uint32_t* sizeOf(SizeNode* const* lists, uint32_t n, uint32_t name);
 
 uint64_t checksum(const uint8_t* p, size_t n);  // FNV-1a
+
+// Is Parq's garage plugin (vise-parq-garage*.asi) installed: loose in VISE's plugins folder, or in an active VISE package
+// (packages/<id>/plugins/; a disabled one is under packages/.disabled)?
+bool parqInstalled(const std::filesystem::path& plugins, const std::filesystem::path& packages);
 
 // May our rows go into a table of the game's now? At its known length at once. Longer means that another mod added rows: then
 // only once it has stopped changing, as it could still be loading. After a refusal such a table is left alone for a while.
