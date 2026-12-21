@@ -101,7 +101,8 @@ the priority, the way cars are parked and where they go are the same for all you
   a car that's kept in a lot, the one you had takes its space. The game's delivery app doesn't say where each car is parked.
 - Your cars are put out as you arrive at a lot from a distance, as in the game's own garages.
 - The game's own random parked cars stay out of the spaces of a lot you own. Before you buy it, they park there as always.
-- It works together with mods that add items to the game, such as Wardrobe Studio (from 0.2.2 on).
+- It works together with mods that add items to the game, such as Wardrobe Studio (from 0.2.2 on), and with Parq. If Parq is installed
+  as a VISE package, in the `packages` folder, you need ViceGarage 0.4.1 or later.
 - It only works with game build 1.0.2.1. On any other build it stays off.
 
 ## Install
