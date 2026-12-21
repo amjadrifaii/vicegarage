@@ -134,3 +134,8 @@ The result is `build\Release\ViceGarage.asi`. It needs nothing else at build tim
 
 [VISE](https://github.com/letilav0/VISE) (MIT): its plugin header is in `external/vise`, with its licence.
 Not affiliated with Rockstar Games or Take-Two Interactive.
+
+## License
+
+The code in this repo is under the [MIT License](LICENSE). VISE's plugin header in `external/vise` has its own licence.
+The licence doesn't cover the game's own content in the pictures.
