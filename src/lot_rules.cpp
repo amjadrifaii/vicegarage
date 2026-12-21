@@ -58,6 +58,8 @@ bool Visit::read(const char* text) {
 
 bool atSpaces(int lot, float x, float y, bool before) { return toSpaces(lot, x, y) < (before ? 25 : 15); }
 
+bool upTop(float z, bool before) { return before ? z >= 90 : z > 110; }
+
 int lotOfSpace(float x, float y, float z) {
     const auto is = [&](const Bay& b) { return std::hypot(b.x - x, b.y - y, b.z - z) < 1; };
     for (int lot = 0; lot < kTower; lot++)
@@ -135,5 +137,11 @@ uint32_t otherPrice(uint32_t dollars, int way) {
     if (way < 0) return dollars ? from / step * step : 0;
     const uint32_t up = (dollars / step + 1) * step;
     return up < kMostDollars ? up : kMostDollars;
+}
+int32_t pricePlace(uint32_t dollars) {
+    int32_t below = 0, all = 0;  // the steps up to the price, and up to the most
+    for (uint32_t p = 0; p < kMostDollars; p = otherPrice(p, 1), all++)
+        if (p < dollars) below++;
+    return (below * 10 + all / 2) / all;
 }
 }  // namespace lots

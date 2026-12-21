@@ -39,6 +39,8 @@ int rankOf(const Order&, const bool (&owned)[kLots], int lot);
 constexpr uint32_t kMostDollars = 10000000;
 // The next price up (way 1) or down (-1) in the menu: round numbers, in bigger steps the higher it is.
 uint32_t otherPrice(uint32_t dollars, int way);
+// Where a price stands on the app's slider, 0..10: by the steps of otherPrice from 0 up to kMostDollars.
+int32_t pricePlace(uint32_t dollars);
 
 // The first owned lot in the order with room. -1: none, so the car goes to a garage of the game's own.
 int chooseLot(const Order&, const bool (&owned)[kLots], const int (&freeSpaces)[kLots]);

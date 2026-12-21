@@ -11,6 +11,7 @@ struct Settings {
     Order order;
     uint32_t dollars[kLots];
     uint32_t noseIn;  // 1: the cars stand with the nose away from the lane
+    uint32_t nearest;  // 1: a car put away goes to the nearest garage, ours or the game's, as without the mod; 0: our lots first, in their order
 };
 Settings defaults();
 Settings read(const std::string& text);  // a line that makes no sense counts as not there

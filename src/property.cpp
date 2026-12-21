@@ -403,14 +403,14 @@ template <class F> bool eachPart(uint32_t id, int most, F f) {
 
 // The game's callback: code, and what it belongs to (none: the spot is the first argument). It returns false to stop.
 struct Each { void* self; void* code; void* rest[2]; };
-struct Relay { Each* to; bool one, stopped; };
+struct Relay { Each* to; bool one, stopped, win; };  // win: our spot beats every other garage's, however far
 uint32_t relay(Relay* r, void* spot) {
     uint32_t more = 0;
     auto show = [&] {
         more = r->to->self ? reinterpret_cast<uint32_t (*)(void*, void*)>(r->to->code)(r->to->self, spot)
                            : reinterpret_cast<uint32_t (*)(void*)>(r->to->code)(spot);
     };
-    if (r->one && r->to->self) rules::winNearest(at<float*>(static_cast<uint8_t*>(r->to->self) + 8), show);
+    if (r->one && r->win && r->to->self) rules::winNearest(at<float*>(static_cast<uint8_t*>(r->to->self) + 8), show);
     else show();
     if (r->one || !(more & 0xFF)) r->stopped = true;
     return more;
@@ -450,9 +450,13 @@ void hkSpots(uint32_t id, uint32_t a, uint32_t b, void* each) {
     // To put a car away the game looks for the free spot nearest to it. Of our lots only the one it should go to shows a spot,
     // its first one, so that a lot fills in order, and that one wins from the other garages. When the game counts the free spots
     // it sees them all.
+    // With "nearest garage" in the menu (settings: nearest) every lot of ours with room shows its first free spot and nothing wins by
+    // force: the game keeps the nearest one, ours or its own, as without the mod. The lot the ordered car comes from shows none.
     const int lot = t_part ? -1 : lots::byItem(id);
-    Relay r{static_cast<Each*>(each), lot >= 0 && static_cast<Each*>(each)->code == g_base + kIsNearest, false};
-    if (r.one && (t_to = whereTo(a, b, *r.to)) != lot) return;
+    const bool nearest = settings::now().nearest != 0;
+    Relay r{static_cast<Each*>(each), lot >= 0 && static_cast<Each*>(each)->code == g_base + kIsNearest, false, !nearest};
+    if (r.one && nearest && (lot == t_from || !g_owned[lot])) return;
+    if (r.one && !nearest && (t_to = whereTo(a, b, *r.to)) != lot) return;
     eachPart(id, r.one ? 1 : rules::kRoom, [&] {
         Each mine = *r.to;
         mine.self = &r;
@@ -473,7 +477,8 @@ uint32_t hkNearest(const float* from, uint32_t* garage, void* spot, const uint32
     uint32_t found = o_nearest(from, garage, spot, leftOut, n);
     const int to = t_to;
     t_from = t_to = -1;
-    if (ordered >= 0 && (to < 0 || to == ordered)) *garage = 0, found = 0;
+    // Our lots first: no better lot of ours had room, so the two cars change places. Nearest garage: the game's own answer stands.
+    if (ordered >= 0 && !settings::now().nearest && (to < 0 || to == ordered)) *garage = 0, found = 0;
     const int went = found & 0xFF ? lots::byPlace(*garage) : ordered;  // where the game really puts it, -1: a garage of its own
     if (went >= 0) g_stored[went] = GetTickCount64();
     static std::atomic<int> said{-99};
@@ -501,18 +506,57 @@ uint32_t hkTaken(void* list, void* a, uint8_t* car) {  // the car's spot is at +
 }
 
 // The game's scripts put the stored cars out when they hear that the player came into the garage's place. An area speaks for
-// one place only, and the tower's is taken: whatever is said for that place is said for our garage too. The other lots have no
-// area on the map, so the script says it for them (atLots).
+// one place only, and the tower's is taken by the game's own garage up top (the player's home 5 has it). The game sets up one garage
+// at a time: told for both, it filled the one it heard of first and left ours empty (issue #4). So what is said for that place goes to
+// one of the two, by the player's height (lots::upTop): ours while they are down at its car park or in the street, the game's own up
+// at its garage, and when they change floors the one left behind hears that they left and the other that they came. The other lots
+// have no area on the map, so the script says it for them (atLots).
 using Moved = void (*)(uint32_t place, uint32_t kind, uint32_t who, uint32_t area);
 Moved o_enter, o_leave;
-void tell(Moved f, uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
-    f(place, kind, who, area);
-    if ((place != kTowerPlace && area != kZoneArea) || !ours(kPlaces)) return;
-    if (place != kAll[kTower].place) f(kAll[kTower].place, kind, who, area);
-}
 // Kinds of coming in: near the place (the stored cars are put out then), onto the property, to its parking spots (a stored car that
 // is driven away from those becomes the car in use, and the one before is put away), and into its garage.
 constexpr uint32_t kNear = 0xE180731F, kOnProperty = 0xA7BCE98F, kAtSpots = 0xC604915F, kInGarage = 0x216993EA;
+struct Arrival { uint32_t kind, who, area; bool in; };
+Arrival g_arrivals[] = {{kNear}, {kOnProperty}, {kAtSpots}, {kInGarage}};  // what the game said for the tower's place, in that order
+std::atomic<bool> g_upTop{false};
+SRWLOCK g_towerLock = SRWLOCK_INIT;
+bool sharedTower() { return ours(kPlaces) && g_owned[kTower]; }  // without ours there it all stays the game's own
+uint32_t towerGarage() { return sharedTower() && !g_upTop ? kAll[kTower].place : kTowerPlace; }
+void tell(Moved f, uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
+    if (place != kTowerPlace) {
+        f(place, kind, who, area);
+        if (area == kZoneArea && ours(kPlaces) && place != kAll[kTower].place) f(kAll[kTower].place, kind, who, area);
+        return;
+    }
+    AcquireSRWLockExclusive(&g_towerLock);
+    for (Arrival& a : g_arrivals)
+        if (a.kind == kind) a = {kind, who, area, f == o_enter};
+    const uint32_t to = towerGarage();
+    ReleaseSRWLockExclusive(&g_towerLock);
+    f(to, kind, who, area);
+}
+// The player went up to the game's own garage at the tower, or came down from it.
+void changeFloors(bool up) {
+    if (up == g_upTop) return;
+    AcquireSRWLockExclusive(&g_towerLock);
+    const uint32_t from = towerGarage();
+    g_upTop = up;
+    const uint32_t to = towerGarage();
+    Arrival in[4];
+    memcpy(in, g_arrivals, sizeof(in));
+    ReleaseSRWLockExclusive(&g_towerLock);
+    if (from == to) return;
+    for (int i = 3; i >= 0; i--)
+        if (in[i].in) o_leave(from, in[i].kind, in[i].who, in[i].area);
+    for (const Arrival& a : in)
+        if (a.in) o_enter(to, a.kind, a.who, a.area);
+    game::logf("the player went %s: the tower's arrivals go to %s", up ? "up to the game's own garage at the tower" : "down from the game's own garage at the tower", up ? "that one" : "ours");
+}
+void forgetTower() {
+    AcquireSRWLockExclusive(&g_towerLock);
+    for (Arrival& a : g_arrivals) a.in = false;
+    ReleaseSRWLockExclusive(&g_towerLock);
+}
 constexpr uint32_t kGarageArea = 0x6622AA8C;  // the copied garage's inside, which our parking points still name
 std::atomic<uint32_t> g_who{0};      // the character played, as the game last said for any place. 0: it has not said yet
 std::atomic<uint32_t> g_visitor{0};  // the character near the tower, 0 for nobody. Not by its area: some bays lie outside it
@@ -687,6 +731,27 @@ void moreCars() {
     if (why) game::logf("the game has room for only 40 registered cars: %s", why);
 }
 
+// When the selection moves in the delivery app, the game copies links of the app's list into two lists on the stack with room for 32 each
+// (game+0x787C40: 0x100 bytes each, capacity 0x20) and adds to them without looking (game+0x22FA000). With many stored cars there are more than
+// 32: the stack is overwritten and the game crashes (seen with 38 and more rows and an "Empty" row, 2026-12-20). Room for 512 each instead.
+struct Imm { uint32_t at; uint8_t len, from; uint64_t sum; uint32_t to; };
+constexpr Imm kAppLists[] = {{0x787C40, 5, 1, 0xCE0D50C3DD7DC90Cull, 0x1000}, {0x787C57, 6, 2, 0xB319099284DD5122ull, 0x200}, {0x787C61, 5, 1, 0xCE0D50C3DD7DC90Cull, 0x1000}};
+void widerAppLists() {
+    for (const Imm& i : kAppLists) {
+        uint8_t b[8];
+        if (!copy(b, g_base + i.at, i.len) || rules::checksum(b, i.len) != i.sum)
+            return game::logf("the delivery app's lists keep their room for 32: another mod uses the same game code (more than about 35 cars can crash it)");
+    }
+    for (const Imm& i : kAppLists) {
+        DWORD was;
+        if (!VirtualProtect(g_base + i.at, i.len, PAGE_EXECUTE_READWRITE, &was)) return game::logf("the delivery app's lists keep their room for 32: the code can't be changed");
+        memcpy(g_base + i.at + i.from, &i.to, 4);
+        VirtualProtect(g_base + i.at, i.len, was, &was);
+    }
+    FlushInstructionCache(GetCurrentProcess(), g_base + 0x787C40, 0x30);
+    game::logf("the delivery app's lists have room for 512 now, instead of 32");
+}
+
 // Parq (vise-parq) hooks the same functions and gives up when one is taken, and the cars in its garages are lost at the next save. Ours can
 // go in front of its hooks, so it goes first. Its last one is where the game builds its property list.
 bool letParqGoFirst() {
@@ -774,6 +839,7 @@ DWORD WINAPI keepRows(void* module) {
     while (!ended() && !(g_base = host::gameBase())) Sleep(10);
     if (g_base && host::gameBuild() == kBuild) {
         moreCars();  // first: the game does not wait
+        widerAppLists();
         const bool parq = letParqGoFirst();
         g_hooked = hook();
         g_off = !g_hooked;
@@ -928,7 +994,7 @@ public:
         if (!g_who) g_who = at_.who;
         if (at_.lot >= 0) game::logf("the player was at the lot by home %d already", kAll[at_.lot].home);
     }
-    void saveLoaded() { at_ = {}, remember(); }
+    void saveLoaded() { at_ = {}, remember(), forgetTower(); }
     void look(ULONGLONG now) {
         tellGame(now);
         remember();
@@ -944,9 +1010,11 @@ private:
         uint64_t half = 0, z = 0;
         const uint64_t player = call(0x6471F11FF69D8A77ull, {}, &half);              // PLAYER_PED_ID
         const uint64_t xy = call(0x6C660BB25792A0F9ull, {player, half, 0}, &z);  // GET_ENTITY_COORDS
-        float p[2];
+        float p[2], height = 0;
         memcpy(p, &xy, sizeof(p));
+        memcpy(&height, &z, sizeof(height));
         if (p[0] == 0 && p[1] == 0) return;
+        changeFloors(lots::upTop(height, g_upTop));
         int here = lots::nearLot(p[0], p[1], at_.lot);
         if (here >= 0 && !g_owned[here]) here = -1;
         // Who is played comes from the game, which says so at any place of its own. After a change of character the first one leaves.

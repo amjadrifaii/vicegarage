@@ -75,6 +75,9 @@ struct Visit {
 constexpr bool putOutAnew(uint64_t storedMs, uint64_t nowMs, bool atSpaces) { return storedMs && nowMs >= storedMs + 2000 && !atSpaces; }
 // At the spaces of that lot themselves: within 15 m of one, and then until 25 m away.
 bool atSpaces(int lot, float x, float y, bool before);
+// At the tower: up at the game's own garage there (the sky garage, z 163), not down at ours (z 12 to 29). The game sets up one garage at a
+// time, so the tower's arrivals go to one of the two: ours from below 90, the game's own from above 110. before: the answer so far.
+bool upTop(float z, bool before);
 
 // The lot a space at that position belongs to, -1: none. Once it is owned the game's own cars have to stay away from there. Also the
 // handicap space between those of home 3's lot, where no car of the player's goes either. Not the tower's: that is a car park of its own.
