@@ -851,6 +851,7 @@ DWORD WINAPI keepRows(void* module) {
         while (g_hooked && !ended() && !ours(kItems)) Sleep(100);
 #endif
         ULONGLONG waiting = GetTickCount64(), told = 0;  // since when, and when the log last said why
+        bool noSave = false;  // the log said that the game has no tables yet, as at the title screen
         int turned = settings::now().noseIn != 0;
         while (g_hooked && !ended() && jumpAt(kFreePlaces.at) && jumpAt(kExitPlaces)) {
             bool all = true;
@@ -866,8 +867,16 @@ DWORD WINAPI keepRows(void* module) {
             if (const int in = settings::now().noseIn != 0; in != turned && ours(kPlaces)) turnSpaces(in != 0), turned = in;
             g_ready = all;
             const ULONGLONG now = GetTickCount64();
+            bool none = !all;  // not one of the missing tables is there
+            for (int i = 0; i < kPlaces; i++)
+                if (!ours(i) && g_count[i]) none = false;
+            if (noSave && !none) noSave = false, waiting = now, told = 0;  // a save is being loaded: a real reason gets its own minute
             if (all) waiting = now, told = 0, g_off = false;
-            else if (now - waiting > 60000 && (!told || now - told > 300000)) {
+            else if (none && now - waiting > 60000) {
+                g_off = true;  // the player hears of it only when a save is played without our garages
+                if (!noSave) game::logf("waiting for a save to load: the game's tables aren't there yet (normal at the title screen)");
+                noSave = true;
+            } else if (now - waiting > 60000 && (!told || now - told > 300000)) {
                 told = now;
                 g_off = true;
                 for (int i = 0; i < kPlaces; i++)
