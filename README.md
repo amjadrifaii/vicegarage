@@ -37,14 +37,15 @@ The lots are on the map too, with the cars you keep there and how many spaces ar
 
 ## The ViceGarage app
 
-Your phone has a **ViceGarage** app, shared by the mods of the suite, one tab each. On the Garage tab:
+Your phone has a **ViceGarage** app, shared by the mods of the suite, one tab each. It is drawn on the phone itself, like the
+game's own apps. Tabs switch with Tab and Q, or LB and RB on a controller. On the Garage tab:
 
-- The price of each lot, from $0 to $10,000,000, as a slider.
-- Select a lot to get it for free, if you don't want to pay, or get all of them at once.
+- Each lot with its spaces and its price. Select one for its own page: the price, from $0 to $10,000,000, as a slider.
+- Get a lot for free on its page, if you don't want to pay, or get all of them at once. The app asks first.
 - Which way your cars are parked: nose out or nose in.
 - Where the cars you put away go: your lots first, or the nearest garage with room, yours or the game's.
 
-<p align="center"><img src="images/app.jpg" width="800" alt="The ViceGarage app on the phone: prices, parking direction and where cars go"></p>
+<p align="center"><img src="images/app.jpg" width="800" alt="The ViceGarage app on the phone: the lots with their prices, parking direction and where cars go"></p>
 
 The app needs the menu kit that VISE's installer puts in its `scripts` folder (see below). Without it, the lots work as always and
 the app tells you what is missing.
@@ -61,11 +62,12 @@ It's at the pin. The way in is marked PARKING at the foot of the tower.
 
 ## Part of the ViceGarage suite
 
-ViceGarage is one of a set of plugins that overhaul how the game keeps your cars. Each one works on its own, and they work
-together. More are on the way.
+ViceGarage is one of a set of plugins that overhaul how the game keeps your cars and boats. Each one works on its own, and they
+work together.
 
 - ViceGarage (this one): four parking lots to buy for your cars, with 172 spaces in all.
 - [ViceGaragePics](https://github.com/vicegarage/ViceGaragePics): a picture of each of your cars in the car delivery app.
+- [ViceGarageBoats](https://github.com/vicegarage/ViceGarageBoats): four marinas for your boats, boat shops and boat delivery.
 
 ## Requires VISE
 
