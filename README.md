@@ -119,6 +119,14 @@ the priority, the way cars are parked and where they go are the same for all you
 
 If nothing happens, look for the lines that start with `ViceGarage:` in `vise.log`, next to `vise_core.dll`.
 
+## Reporting a bug
+
+Open an issue here: https://github.com/vicegarage/vicegarage/issues/new/choose
+
+The form asks for a few things. The one that matters most is `vise.log` from your VISE folder: play until the problem shows, close the game, and attach the whole file. Without it most problems cannot be found.
+
+Please also try once with only VISE and this mod installed. If the problem goes away, say which other mod brings it back.
+
 ## Build
 
 You need Visual Studio 2022 or later (Desktop development with C++), CMake 3.21+ and git.
