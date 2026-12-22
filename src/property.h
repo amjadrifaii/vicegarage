@@ -11,5 +11,4 @@ void script();     // puts the lots on sale as the player gets to the homes, and
 
 // Script only. A lot is numbered as in lots.h.
 bool owned(int lot);
-bool give(int lot);  // for free
 }  // namespace property

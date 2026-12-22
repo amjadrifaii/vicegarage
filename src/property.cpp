@@ -910,7 +910,8 @@ int ownedCount() {
 // Two type records the request has to point to. They're in the game's memory, found by their ids.
 struct Type { uint64_t head, id, next, found; int n; };
 Type g_types[] = {{0xC023ull, 0xC2C570759322BA5Bull, 0x00000C0710865695ull, 0, 0}, {0x101ull, 0xB28E5FA5CA551F78ull, 0x00000B122CCB9152ull, 0, 0}};
-std::atomic<bool> g_searched{false};
+enum Search { kIdle, kGoingOn, kOver };
+std::atomic<int> g_search{kIdle};
 void searchRange(const uint64_t* p, const uint64_t* e) {
     __try {
         for (; p + 4 <= e; p++)
@@ -919,16 +920,27 @@ void searchRange(const uint64_t* p, const uint64_t* e) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
-DWORD WINAPI search(void* module) {  // about 3 seconds, so not on the game's thread
-    MEMORY_BASIC_INFORMATION m;
-    for (uint8_t* a = nullptr; VirtualQuery(a, &m, sizeof(m)) == sizeof(m);) {
-        uint8_t* next = static_cast<uint8_t*>(m.BaseAddress) + m.RegionSize;
-        if (m.State == MEM_COMMIT && m.Type != MEM_IMAGE && m.Protect == PAGE_READWRITE)
-            searchRange(static_cast<uint64_t*>(m.BaseAddress), reinterpret_cast<uint64_t*>(next));
-        if (next <= a) break;
-        a = next;
+// On a thread of its own, as it takes seconds. Every page it reads comes into the PC's memory, and the game has set aside far more than it
+// uses (30 GB, 17 of them unused): so the small blocks first, where the records are, and no further than needed.
+DWORD WINAPI search(void* module) {
+    constexpr size_t kSmall = 16 << 20;
+    const ULONGLONG from = GetTickCount64();
+    uint64_t bytes = 0;
+    auto going = [] { return !g_stop && !(g_types[0].n && g_types[1].n); };
+    for (const bool small : {true, false}) {
+        MEMORY_BASIC_INFORMATION m;
+        for (uint8_t* a = nullptr; going() && VirtualQuery(a, &m, sizeof(m)) == sizeof(m);) {
+            uint8_t* next = static_cast<uint8_t*>(m.BaseAddress) + m.RegionSize;
+            if (m.State == MEM_COMMIT && m.Type != MEM_IMAGE && m.Protect == PAGE_READWRITE && (m.RegionSize <= kSmall) == small) {
+                searchRange(static_cast<uint64_t*>(m.BaseAddress), reinterpret_cast<uint64_t*>(next));
+                bytes += m.RegionSize;
+            }
+            if (next <= a) break;
+            a = next;
+        }
     }
-    g_searched = true;
+    game::logf("type records found %d and %d times: %llu MB read in %llu ms", g_types[0].n, g_types[1].n, bytes >> 20, GetTickCount64() - from);
+    g_search = kOver;
     FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
 }
 HANDLE thread(LPTHREAD_START_ROUTINE f) {  // it holds the module until it ends
@@ -939,16 +951,26 @@ HANDLE thread(LPTHREAD_START_ROUTINE f) {  // it holds the module until it ends
     return t;
 }
 
+bool stillThere(const Type& t) {
+    static uint64_t r[4];  // not on the stack: a later search would find the copy there
+    return t.found && copy(r, reinterpret_cast<const uint8_t*>(t.found), sizeof(r)) && !r[0] && r[1] == t.head && r[2] == t.id && r[3] == t.next;
+}
+// Whether a lot can be given. soon: the search for the records is going on, ask again. The script never waits for it: cars
+// arrive at the lots meanwhile.
+enum class Can { no, soon, yes };
+Can canGive() {
+    if (g_search == kGoingOn) return Can::soon;
+    const bool searched = g_search.exchange(kIdle) == kOver;
+    if (g_types[0].n == 1 && g_types[1].n == 1 && stillThere(g_types[0]) && stillThere(g_types[1])) return Can::yes;
+    if (searched) return Can::no;
+    for (Type& t : g_types) t.found = 0, t.n = 0;
+    g_search = kGoingOn;
+    if (const HANDLE t = thread(search)) return CloseHandle(t), Can::soon;
+    g_search = kIdle;
+    return Can::no;
+}
+
 bool giveLot(int g) {
-    if (!g_searched) {
-        if (const HANDLE t = thread(search)) CloseHandle(t);
-        else return false;
-    }
-    while (!g_searched) host::wait(0);
-    if (g_types[0].n != 1 || g_types[1].n != 1) {
-        game::logf("garage not given: type records found %d and %d times", g_types[0].n, g_types[1].n);
-        return false;
-    }
     alignas(16) static uint8_t request[0x80], info[0x80];
     memset(request, 0, sizeof(request));
     memset(info, 0, sizeof(info));
@@ -1103,7 +1125,6 @@ void stop() {
 }
 
 bool owned(int lot) { return ownsLot(lot); }
-bool give(int lot) { return ownsLot(lot) || giveLot(lot); }
 
 void script() {
     for (bool told = false; !g_ready || !g_hooked; host::wait(0)) {
@@ -1168,7 +1189,10 @@ void script() {
         if (!playing) continue;
         for (int g = 0; g < kLots; g++)
             if (menu::wanted(g)) {  // for free, from the menu
-                if (!g_owned[g]) giveLot(g);
+                const Can can = g_owned[g] ? Can::no : canGive();
+                if (can == Can::soon) break;  // it stays wanted
+                if (can == Can::yes) giveLot(g);
+                else if (!g_owned[g]) game::logf("the lot by home %d not given: the game's type records were not found", kAll[g].home);
                 menu::done(g);
                 look = 0;
                 break;
