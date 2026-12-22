@@ -1,6 +1,6 @@
 # ViceGarage
 
-<p align="center"><img src="images/banner.jpg" width="800" alt="ViceGarage: 4 lots to buy, 172 spaces for your cars. Supercars in Pegassi Tower at sunset"></p>
+<p align="center"><img src="images/banner.jpg" width="800" alt="ViceGarage: 4 lots to buy, 172 spaces for your cars. Supercars in Pegassi Tower at dusk"></p>
 
 A GTA VI **story mode** mod that adds four parking lots you can buy for your cars, inside the game's own garage
 system. Part of the [ViceGarage suite](#part-of-the-vicegarage-suite) of plugins.
