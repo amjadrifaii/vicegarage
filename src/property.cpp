@@ -1,6 +1,7 @@
 #include "property.h"
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <cfloat>
 #include <cstdint>
@@ -357,7 +358,8 @@ void* hkLoad(void* a, void* b, void* c, void* d) {
     }
     return o_load(a, b, c, d);
 }
-void* hkFree(void* a, void* b, void* c, void* d) { takePlacesOut(); g_loads++; return o_free(a, b, c, d); }
+void forgetGame();  // the game's own places the player was near belong to the save that goes
+void* hkFree(void* a, void* b, void* c, void* d) { takePlacesOut(); forgetGame(); g_loads++; return o_free(a, b, c, d); }
 void* hkExit(void* a, void* b, void* c, void* d) { takePlacesOut(); return o_exit(a, b, c, d); }
 
 // The game lists a garage's free spots, and its taken ones, with room for 15 each, and writes past the end when there are
@@ -560,12 +562,48 @@ void forgetTower() {
 constexpr uint32_t kGarageArea = 0x6622AA8C;  // the copied garage's inside, which our parking points still name
 std::atomic<uint32_t> g_who{0};      // the character played, as the game last said for any place. 0: it has not said yet
 std::atomic<uint32_t> g_visitor{0};  // the character near the tower, 0 for nobody. Not by its area: some bays lie outside it
+// Which of the game's own places the player is near, as the game last said, to hand an arrival over.
+constexpr int kGamePlaces = 8;
+struct GameNear { uint32_t place = 0; Arrival in[4] = {{kNear}, {kOnProperty}, {kAtSpots}, {kInGarage}}; };
+GameNear g_gameNear[kGamePlaces];
+SRWLOCK g_gameLock = SRWLOCK_INIT;
+void noteGame(uint32_t place, uint32_t kind, uint32_t who, uint32_t area, bool in) {
+    if (place == kTowerPlace || lots::byPlace(place) >= 0) return;
+    AcquireSRWLockExclusive(&g_gameLock);
+    GameNear *slot = nullptr, *spare = nullptr;
+    for (GameNear& g : g_gameNear) {
+        bool any = false;
+        for (const Arrival& a : g.in) any |= a.in;
+        if (g.place == place) slot = &g;
+        else if (!spare && !any) spare = &g;
+    }
+    if (!slot && in && spare) *spare = GameNear{}, spare->place = place, slot = spare;
+    if (slot)
+        for (Arrival& a : slot->in)
+            if (a.kind == kind) a = {kind, who, area, in};
+    ReleaseSRWLockExclusive(&g_gameLock);
+}
+int gameNear(GameNear (&out)[kGamePlaces]) {  // those the player is near
+    int n = 0;
+    AcquireSRWLockShared(&g_gameLock);
+    for (const GameNear& g : g_gameNear)
+        if (g.place && g.in[0].in) out[n++] = g;
+    ReleaseSRWLockShared(&g_gameLock);
+    return n;
+}
+void forgetGame() {
+    AcquireSRWLockExclusive(&g_gameLock);
+    for (GameNear& g : g_gameNear) g = GameNear{};
+    ReleaseSRWLockExclusive(&g_gameLock);
+}
 void hkEnter(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
+    noteGame(place, kind, who, area, true);
     tell(o_enter, place, kind, who, area);
     if (kind == kNear) g_who = who;
     if (place == kTowerPlace) g_visitor = who;
 }
 void hkLeave(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
+    noteGame(place, kind, who, area, false);
     tell(o_leave, place, kind, who, area);
     if (place == kTowerPlace && kind == kNear) g_visitor = 0;
 }
@@ -1027,7 +1065,7 @@ public:
         if (!g_who) g_who = at_.who;
         if (at_.lot >= 0) game::logf("the player was at the lot by home %d already", kAll[at_.lot].home);
     }
-    void saveLoaded() { at_ = {}, remember(), forgetTower(); }
+    void saveLoaded() { at_ = {}, remember(), forgetTower(), ours_ = false, reclaim_ = false, gameWas_ = 0; }
     void look(ULONGLONG now) {
         tellGame(now);
         remember();
@@ -1058,14 +1096,40 @@ private:
             at_.spots = false;
             game::logf("the player left the lot by home %d", kAll[change.left].home);
         }
+        if (change.left >= 0 || change.came >= 0) step_ = 0;
         if (change.came >= 0) {
             g_stored[change.came] = 0;
             say(o_enter, kNear, change.came, at_.who);
             say(o_enter, kOnProperty, change.came, at_.who);
-            game::logf("the player is at the lot by home %d", kAll[change.came].home);
+            game::logf("the player is at the lot by home %d, %.0f m from its nearest space", kAll[change.came].home, toNearestSpace(change.came, p[0], p[1]));
+            GameNear close[kGamePlaces];
+            // A garage of the game's the player is near already keeps the arrival, and ours is left empty. So is ours when the player
+            // stands in its spaces (a save loaded there): the game puts no car where the player is. Both are put right once away from them.
+            gameWas_ = gameNear(close);
+            ours_ = gameWas_ == 0 && !lots::atSpaces(change.came, p[0], p[1], true);
         }
         if (at_.lot < 0) return;
-        if (const bool spots = lots::atSpaces(at_.lot, p[0], p[1], at_.spots); spots != at_.spots) at_.spots = spots, say(spots ? o_enter : o_leave, kAtSpots, at_.lot, at_.who);
+        if (const bool spots = lots::atSpaces(at_.lot, p[0], p[1], at_.spots); spots != at_.spots) {
+            at_.spots = spots;
+            if (step_ != 1 && step_ != 3) say(spots ? o_enter : o_leave, kAtSpots, at_.lot, at_.who);  // else the game hears it when ours comes
+        }
+        steps(now);
+        // A garage of the game's the player comes near after ours was told takes the arrival from ours. It is taken back as when the
+        // game's came first, also among the spaces.
+        if (GameNear close[kGamePlaces]; step_ == 0) {
+            const int near_ = gameNear(close);
+            if (ours_ && near_ > gameWas_) {
+                ours_ = false, reclaim_ = true;
+                game::logf("a garage of the game's took the arrival after the lot by home %d had it: taken back", kAll[at_.lot].home);
+            }
+            gameWas_ = near_;
+        }
+        if (const float d = toNearestSpace(at_.lot, p[0], p[1]); step_) {
+        } else if (!ours_ && (reclaim_ || !at_.spots) && d < kTakeOverM) {
+            ours_ = hand(true, now);
+            if (ours_) reclaim_ = false;
+        }
+        else if (ours_ && d > kGiveBackM && hand(false, now)) ours_ = false;
         // The game puts the stored cars out on arrival only. One stored since then needs another arrival, which the next look is.
         if (lots::putOutAnew(g_stored[at_.lot], now, at_.spots)) {
             leave(at_.lot, at_.who);
@@ -1083,8 +1147,61 @@ private:
     std::string told_;
     static void say(Moved f, uint32_t kind, int lot, uint32_t who) { f(kAll[lot].place, kind, who, kAll[lot].area); }
     static void leave(int lot, uint32_t who) { say(o_leave, kOnProperty, lot, who), say(o_leave, kNear, lot, who); }
+    static float toNearestSpace(int lot, float x, float y) {
+        float least = 1e9f;
+        for (int i = 0; i < kAll[lot].count; i++) least = (std::min)(least, std::hypot(kAll[lot].bays[i].x - x, kAll[lot].bays[i].y - y));
+        return least;
+    }
+    // The game sets up one garage at a time (as at the tower, issue #4). A garage of its own close to one of our lots (home 2's own
+    // garage, 118 m from the Taco Bomb lot) that the player came near first, as when a save loads at home, keeps the arrival, and ours
+    // stays empty; so does one the player comes near after ours. So near our spaces ours takes it over, and gives it back further away.
+    static constexpr float kTakeOverM = 110, kGiveBackM = 125;  // home 2's house is 118 to 127 m from the Taco Bomb lot's spaces
+    // In steps, as when it worked by driving away: the game first hears that the player left both, then, once it has let go of its own,
+    // that they came to the one that should have it, and only after that the other again (the game keeps the one it set up first).
+    static constexpr ULONGLONG kLetGoMs = 2000, kSettleMs = 4000;
+    bool hand(bool toOurs, ULONGLONG now) {  // whether it was begun
+        snapN_ = gameNear(snap_);
+        if (!snapN_ && !toOurs) return false;
+        const int lot = at_.lot;
+        const uint32_t who = at_.who;
+        for (int g = 0; g < snapN_; g++)
+            for (int i = 3; i >= 0; i--)
+                if (snap_[g].in[i].in) o_leave(snap_[g].place, snap_[g].in[i].kind, snap_[g].in[i].who, snap_[g].in[i].area);
+        if (at_.spots) say(o_leave, kAtSpots, lot, who);
+        leave(lot, who);
+        step_ = toOurs ? 1 : 3, stepAt_ = now + kLetGoMs, stepLot_ = lot;
+        if (!snapN_) game::logf("the lot by home %d was left empty: its cars are put out in %llu s", kAll[lot].home, kLetGoMs / 1000);
+        else game::logf(toOurs ? "the lot by home %d takes the arrival over from the game's garage %08X: its cars are put out in %llu s" : "the lot by home %d gives the arrival back to the game's garage %08X", kAll[lot].home, snap_[0].place, kLetGoMs / 1000);
+        return true;
+    }
+    void sayOurs() {
+        say(o_enter, kNear, at_.lot, at_.who), say(o_enter, kOnProperty, at_.lot, at_.who);
+        if (at_.spots) say(o_enter, kAtSpots, at_.lot, at_.who);
+    }
+    void sayTheirs() const {
+        for (int g = 0; g < snapN_; g++)
+            for (const Arrival& a : snap_[g].in)
+                if (a.in) o_enter(snap_[g].place, a.kind, a.who, a.area);
+    }
+    void steps(ULONGLONG now) {  // 1: ours comes, 2: then theirs again. 3: theirs comes, 4: then ours again
+        if (!step_ || now < stepAt_) return;
+        if (at_.lot != stepLot_) { step_ = 0; return; }  // the player left that lot meanwhile
+        switch (step_) {
+            case 1: sayOurs(), game::logf("the game was told the player came to the lot by home %d", kAll[at_.lot].home); break;
+            case 2: sayTheirs(); break;
+            case 3: sayTheirs(); break;
+            case 4: sayOurs(); break;
+        }
+        step_ = step_ == 1 || step_ == 3 ? step_ + 1 : 0, stepAt_ = now + kSettleMs;
+    }
+    GameNear snap_[kGamePlaces];
+    int snapN_ = 0, step_ = 0, stepLot_ = -1;
+    ULONGLONG stepAt_ = 0;
     lots::Visit at_;
     ULONGLONG next_ = 0;
+    bool ours_ = false;  // whether the game set up our lot, and not a garage of its own the player is near too
+    bool reclaim_ = false;  // one of those took the arrival from ours after it: take it back, also among the spaces
+    int gameWas_ = 0;       // how many garages of the game's the player was near when last looked
 };
 
 // The game's property list: which of our lots it knows, and which homes the player has. The story takes a home away again.
