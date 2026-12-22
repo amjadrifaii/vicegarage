@@ -6,6 +6,7 @@
 #include <cfloat>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <cwchar>
 #include <initializer_list>
@@ -934,6 +935,22 @@ DWORD WINAPI keepRows(void* module) {
 // ---- handing it out ----
 uint64_t call(uint64_t id, std::initializer_list<uint64_t> args, uint64_t* second = nullptr) { return host::native(id, args, second); }
 uint64_t s32(int32_t v) { return static_cast<uint64_t>(static_cast<int64_t>(v)); }
+// How many cars stand in each lot, from the game's pool of registered cars (made at 0x5D19040 with 0x16CBE00: +0 the records, 0x88
+// bytes each, +0xC how many). A record of a car kept in a lot has the lot's item at +0x70 (and at +0x54 the car slot it is in).
+void countCars(int (&n)[kLots]) {
+    for (int& k : n) k = 0;
+    uint8_t* room = nullptr;
+    if (!copy(&room, g_base + kCarRoom, 8) || !room) return;
+    uint8_t* records = nullptr;
+    uint32_t size = 0, count = 0;
+    if (!copy(&records, room, 8) || !copy(&size, room + 8, 4) || !copy(&count, room + 0xC, 4) || !records || size != 0x88 || count > 1000) return;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t r[0x88 / 4];
+        if (!copy(r, records + size_t(i) * 0x88, sizeof(r))) break;
+        for (int g = 0; g < kLots; g++)
+            if (r[0x70 / 4] == kAll[g].item) n[g]++;
+    }
+}
 bool ownsLot(int g) {
     for (int32_t who : {kOwnerA, kOwnerB})
         if (static_cast<int>(call(0x0368842118780FA2ull, {s32(who), kAll[g].item, 1})) > 0) return true;
@@ -1091,7 +1108,7 @@ private:
         // Who is played comes from the game, which says so at any place of its own. After a change of character the first one leaves.
         const lots::Visit::Say change = at_.look(here, g_who);
         if (change.left >= 0) {
-            if (at_.spots) say(o_leave, kAtSpots, change.left, change.by);
+            if (at_.spots) say(o_leave, kAtSpots, change.left, change.by), sayInGarage(false, change.left, change.by);
             leave(change.left, change.by);
             at_.spots = false;
             game::logf("the player left the lot by home %d", kAll[change.left].home);
@@ -1111,7 +1128,12 @@ private:
         if (at_.lot < 0) return;
         if (const bool spots = lots::atSpaces(at_.lot, p[0], p[1], at_.spots); spots != at_.spots) {
             at_.spots = spots;
-            if (step_ != 1 && step_ != 3) say(spots ? o_enter : o_leave, kAtSpots, at_.lot, at_.who);  // else the game hears it when ours comes
+            if (step_ != 1 && step_ != 3) {  // else the game hears it when ours comes
+                say(spots ? o_enter : o_leave, kAtSpots, at_.lot, at_.who);
+                // Among the spaces counts as in the garage, as walking into one of the game's: the game then
+                // marks the parked cars on the minimap (a car with a P) and lets them go.
+                sayInGarage(spots, at_.lot, at_.who);
+            }
         }
         steps(now);
         // A garage of the game's the player comes near after ours was told takes the arrival from ours. It is taken back as when the
@@ -1146,6 +1168,7 @@ private:
     static constexpr const char* kTold = "ViceGarage-at";
     std::string told_;
     static void say(Moved f, uint32_t kind, int lot, uint32_t who) { f(kAll[lot].place, kind, who, kAll[lot].area); }
+    static void sayInGarage(bool in, int lot, uint32_t who) { (in ? o_enter : o_leave)(kAll[lot].place, kInGarage, who, kGarageArea); }
     static void leave(int lot, uint32_t who) { say(o_leave, kOnProperty, lot, who), say(o_leave, kNear, lot, who); }
     static float toNearestSpace(int lot, float x, float y) {
         float least = 1e9f;
@@ -1167,7 +1190,7 @@ private:
         for (int g = 0; g < snapN_; g++)
             for (int i = 3; i >= 0; i--)
                 if (snap_[g].in[i].in) o_leave(snap_[g].place, snap_[g].in[i].kind, snap_[g].in[i].who, snap_[g].in[i].area);
-        if (at_.spots) say(o_leave, kAtSpots, lot, who);
+        if (at_.spots) say(o_leave, kAtSpots, lot, who), sayInGarage(false, lot, who);
         leave(lot, who);
         step_ = toOurs ? 1 : 3, stepAt_ = now + kLetGoMs, stepLot_ = lot;
         if (!snapN_) game::logf("the lot by home %d was left empty: its cars are put out in %llu s", kAll[lot].home, kLetGoMs / 1000);
@@ -1176,7 +1199,7 @@ private:
     }
     void sayOurs() {
         say(o_enter, kNear, at_.lot, at_.who), say(o_enter, kOnProperty, at_.lot, at_.who);
-        if (at_.spots) say(o_enter, kAtSpots, at_.lot, at_.who);
+        if (at_.spots) say(o_enter, kAtSpots, at_.lot, at_.who), sayInGarage(true, at_.lot, at_.who);
     }
     void sayTheirs() const {
         for (int g = 0; g < snapN_; g++)
@@ -1260,6 +1283,8 @@ void script() {
     AtLots at;
     at.goOn();
     int loads = g_loads, had = -1, homeWas = 0;
+    ULONGLONG countAt = 0;
+    int carsWere[kLots] = {-1, -1, -1, -1};
     ULONGLONG look = 0;
     ULONGLONG paintAgain = 0;  // when a picture may be tried again that VISE didn't take
     int starred[kLots] = {-1, -1, -1, -1};  // whether each lot's picture has the star
@@ -1275,6 +1300,8 @@ void script() {
             gate.saveLoaded();
             for (bool& f : noFlag) f = false;
             at.saveLoaded();
+            countAt = 0;
+            for (int& c : carsWere) c = -1;
         }
         const ULONGLONG now = GetTickCount64();
         at.look(now);
@@ -1333,6 +1360,16 @@ void script() {
                 else paintAgain = now + 30000;
                 break;  // one at a time: it takes a moment
             }
+        if (now >= countAt) {  // how many cars each lot has: the number on its icon
+            countAt = now + 3000;
+            int n[kLots];
+            countCars(n);
+            for (int g = 0; g < kLots; g++) {
+                if (!g_owned[g]) n[g] = 0;
+                if (n[g] != carsWere[g]) carsWere[g] = n[g], game::logf("the lot by home %d has %d cars", kAll[g].home, n[g]);
+                icons::setCars(g, n[g]);
+            }
+        }
         for (int g = 0; g < kLots; g++) icons::keep(g, home ? lots::iconFor(g_owned[g], lots::onSale(g, home)) : lots::iconFor(g_owned[g], false));
         for (int g = 0; g < kLots; g++) {
             if (!sure || !(lots::onSale(g, home) || g_owned[g])) continue;  // one got for free is in the app too
