@@ -36,12 +36,13 @@ int32_t rows(family::Row* out, int32_t room) {
         const State is = g_state[g];
         const bool coming = g_want[g] && is != State::owned;
         snprintf(r.label, sizeof(r.label), "%s", lots::kAll[g].name);
-        snprintf(r.state, sizeof(r.state), "%s", coming ? "Yours in a moment" : is == State::owned ? "Owned" : is == State::forSale ? "For sale" : is == State::notYet ? "Not on sale yet" : "");
+        // "|": the app's list shows what follows in the price's place
+        snprintf(r.state, sizeof(r.state), "%d spaces%s", lots::kAll[g].count, coming ? "|Yours soon" : is == State::owned ? "|Owned" : is == State::forSale ? "  \u00b7  For sale" : is == State::notYet ? "  \u00b7  Not on sale yet" : "");
         dollars(r.value, s.dollars[g]);
         if (coming) snprintf(r.note, sizeof(r.note), "Yours as soon as you are back in the game.");
-        else if (is == State::owned) snprintf(r.note, sizeof(r.note), "%d parking spaces. Yours. The price counts for your other saves.", lots::kAll[g].count);
-        else if (is == State::notYet) snprintf(r.note, sizeof(r.note), "%d parking spaces. In the realty app from home %d on. One price for all saves.", lots::kAll[g].count, lots::kAll[g].home);
-        else snprintf(r.note, sizeof(r.note), "%d parking spaces. For sale in the realty app. One price for all saves.", lots::kAll[g].count);
+        else if (is == State::owned) snprintf(r.note, sizeof(r.note), "Yours in this save. The price counts for your other saves.");
+        else if (is == State::notYet) snprintf(r.note, sizeof(r.note), "In the realty app from home %d on. One price for all saves.", lots::kAll[g].home);
+        else snprintf(r.note, sizeof(r.note), "For sale in the realty app. One price for all saves.");
         if (coming || is == State::owned || is == State::unknown) continue;
         r.does |= family::kCanSelect;
         snprintf(r.select, sizeof(r.select), "get it free");
