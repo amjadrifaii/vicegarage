@@ -31,7 +31,6 @@ constexpr uint32_t kPlace = 0x18, kPicture = 0x48, kRecordSize = 0x80;
 constexpr uint32_t kList = 0x38, kLinesOpen = 0x60, kBuyShown = 0x61;  // of the app itself
 constexpr uint32_t kRoom = 64;
 constexpr ULONGLONG kOpening = 2000;  // ms after a property was selected in which its lines open
-constexpr ULONGLONG kSamePress = 100;  // ms; both messages come within a frame or two
 constexpr uint32_t kSelected = 0xB841988C, kProperties = 0x45021B6F, kBuyLine = 0x7AD19407, kFocus = 0x984750E7, kPhone = 0xC44A10D7;  // a message of the phone's screen: what happened, which one, in which list
 
 bool (*g_isOwned)(int);
@@ -89,7 +88,8 @@ void hkField(uint8_t* field) {
 
 // A press on one of the lines comes as two messages, the line's and the property's behind it, in either order. When "Set Priority" was
 // pressed the app hears instead, for both, that the line has the focus: the property's alone would open the lines once more on top.
-// A press on any other line goes to the app as it is.
+// A press on any other line goes to the app as it is. However late the property's comes, it belongs to the line's: every new press, Back
+// too, starts with a selection of its own. By the clock it went wrong when the game was slow: the app took it for a press on "Buy".
 int pickedLot() {  // the owned lot the player selected last, -1 when it was something else
     uint8_t *app = g_app, *list = nullptr;
     const int pick = g_pick;
@@ -97,12 +97,14 @@ int pickedLot() {  // the owned lot the player selected last, -1 when it was som
     return lot >= 0 && g_isOwned(lot) ? lot : -1;
 }
 bool hkMessage(uint32_t channel, uint32_t* out) {
-    static ULONGLONG pressed = 0;  // the game's scripts all run on one thread
+    static int expected = -1;  // the property whose message is still to come. The game's scripts all run on one thread
     if (channel == kPhone && g_fresh.exchange(false)) showPictures();
     const bool r = o_message(channel, out);
     uint32_t m[3];
-    if (!r || !rows::copy(m, out, sizeof(m)) || m[0] != kSelected || (m[2] != kProperties && m[2] != kBuyLine)) return r;
-    const bool second = m[2] == kProperties && g_pick == static_cast<int>(m[1]) && GetTickCount64() - pressed < kSamePress;
+    if (!r || channel != kPhone || !rows::copy(m, out, sizeof(m)) || m[0] != kSelected) return r;
+    const bool second = m[2] == kProperties && expected >= 0 && expected == static_cast<int>(m[1]);
+    expected = -1;
+    if (m[2] != kProperties && m[2] != kBuyLine) return r;
     if (m[2] == kProperties && !second) {
         g_pick = m[1] < kRoom ? static_cast<int>(m[1]) : -1;
         g_pickedAt = GetTickCount64();
@@ -112,7 +114,7 @@ bool hkMessage(uint32_t channel, uint32_t* out) {
     const int lot = pickedLot();
     if (lot < 0) return r;
     const uint32_t focus[8] = {kFocus, 0, kBuyLine};
-    if (rows::copy(out, focus, sizeof(focus)) && !second) pressed = GetTickCount64(), g_first(lot);
+    if (rows::copy(out, focus, sizeof(focus)) && !second) expected = g_pick, g_first(lot);
     return r;
 }
 
