@@ -1154,7 +1154,8 @@ DWORD WINAPI keepRows(void* module) {
 uint64_t call(uint64_t id, std::initializer_list<uint64_t> args, uint64_t* second = nullptr) { return host::native(id, args, second); }
 uint64_t s32(int32_t v) { return static_cast<uint64_t>(static_cast<int64_t>(v)); }
 // How many cars stand in each lot, from the game's pool of registered cars (made at 0x5D19040 with 0x16CBE00: +0 the records, 0x88
-// bytes each, +0xC how many). A record of a car kept in a lot has the lot's item at +0x70 (and at +0x54 the car slot it is in); the
+// bytes each, +0xC how many, +0x28 a mark for each record: in use when it has all the bits of +0x30; a free one keeps what its car had).
+// A record of a car kept in a lot has the lot's item at +0x70 (and at +0x54 the car slot it is in); the
 // car's id is at +0x24 (0x80000000, then the id's low and high half).
 void countCars(int (&n)[kLots]) {
     for (int& k : n) k = 0;
@@ -1164,9 +1165,15 @@ void countCars(int (&n)[kLots]) {
     uint8_t* room = nullptr;
     if (!copy(&room, g_base + kCarRoom, 8) || !room) return;
     uint8_t* records = nullptr;
-    uint32_t size = 0, count = 0;
-    if (!copy(&records, room, 8) || !copy(&size, room + 8, 4) || !copy(&count, room + 0xC, 4) || !records || size != 0x88 || count > 1000) return;
+    uint8_t* marks = nullptr;
+    uint32_t size = 0, count = 0, inUse = 0;
+    if (!copy(&records, room, 8) || !copy(&size, room + 8, 4) || !copy(&count, room + 0xC, 4) || !copy(&marks, room + 0x28, 8) ||
+        !copy(&inUse, room + 0x30, 4) || !records || !marks || !inUse || size != 0x88 || count > 1000)
+        return;
     for (uint32_t i = 0; i < count; i++) {
+        uint32_t mark = 0;
+        if (!copy(&mark, marks + size_t(i) * 4, 4)) break;
+        if ((mark & inUse) != inUse) continue;  // a free record: of a car that was taken out, sold or put elsewhere
         uint32_t r[0x88 / 4];
         if (!copy(r, records + size_t(i) * 0x88, sizeof(r))) break;
         const uint64_t car = r[0x24 / 4] == 0x80000000u ? (uint64_t(r[0x2C / 4]) << 32 | r[0x28 / 4]) : 0;  // the car's id
